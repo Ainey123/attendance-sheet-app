@@ -89,7 +89,7 @@ module.exports = async (req, res) => {
     if (path === 'health' && method === 'GET') {
       return res.json({
         status: 'ok',
-        version: 'v286-material-sheets',
+        version: 'v288-team-site-overview',
         database: db.useLocalFallback ? 'local_fallback' : 'supabase',
         hasWorker: Boolean(globalThis.pdfjsWorker?.WorkerMessageHandler),
         timestamp: new Date().toISOString()
@@ -303,7 +303,13 @@ module.exports = async (req, res) => {
 
     // ── GET /api/work-records ───────────────────────────────────────────────────
     if (path === 'work-records' && method === 'GET') {
-      const records = await db.getWorkRecords(query.employeeId || null, query.month || null);
+      const records = await db.getWorkRecords(query.employeeId || null, query.month || null, {
+        startDate: query.startDate || null,
+        endDate: query.endDate || null,
+        employeeName: query.employeeName || null,
+        siteName: query.siteName || null,
+        search: query.search || null
+      });
       return res.json(records);
     }
 
@@ -325,8 +331,17 @@ module.exports = async (req, res) => {
     // ── POST /api/work-records ──────────────────────────────────────────────────
     if (path === 'work-records' && method === 'POST') {
       const body = await parseBody(req);
-      if (!body.employeeId || !body.month || !body.date) return res.status(400).json({ error: 'Missing required fields' });
-      const record = await db.addWorkRecord(body);
+      const resolvedMonth = body.month || (body.date ? String(body.date).substring(0, 7) : '');
+      const resolvedWork = (body.performedWork !== undefined && body.performedWork !== null && String(body.performedWork).trim())
+        ? String(body.performedWork).trim()
+        : (body.workDescriptions ? String(body.workDescriptions).trim() : '');
+      if (!body.employeeId || !resolvedMonth || !body.date) return res.status(400).json({ error: 'Missing required fields' });
+      if (!resolvedWork) return res.status(400).json({ error: 'Work description is required' });
+      const record = await db.addWorkRecord({
+        ...body,
+        month: resolvedMonth,
+        performedWork: resolvedWork
+      });
       return res.status(201).json({ success: true, record });
     }
 
@@ -334,6 +349,7 @@ module.exports = async (req, res) => {
     if (path.startsWith('work-records/') && method === 'PUT' && path !== 'work-records/profile') {
       const id = path.replace('work-records/', '');
       const body = await parseBody(req);
+      if (!body.employeeId) return res.status(400).json({ error: 'employeeId is required' });
       const record = await db.updateWorkRecord(id, body.employeeId, body);
       return res.json({ success: true, record });
     }
@@ -348,10 +364,56 @@ module.exports = async (req, res) => {
     // ── POST /api/attendance/clock-out ─────────────────────────────────────────
     if (path === 'attendance/clock-out' && method === 'POST') {
       const body = await parseBody(req);
-      const { employeeId, location, performanceNotes, receivedAmount, expenseAmount, image } = body;
-      const notes = (performanceNotes && String(performanceNotes).trim()) || 'Shift Completed';
+      const {
+        employeeId,
+        location,
+        performanceNotes,
+        workDescriptions,
+        receivedAmount,
+        paymentReceived,
+        expenseAmount,
+        expenses,
+        image,
+        date,
+        siteName,
+        vendorName,
+        vendorContact,
+        materialReceived,
+        materialIssuance,
+        materialConsumed,
+        materialRemaining,
+        materialBalance,
+        status,
+        otherRemarks
+      } = body;
+      if (!employeeId) {
+        return res.status(400).json({ success: false, error: 'Employee ID is required.' });
+      }
+      const rawDesc = (performanceNotes !== undefined && performanceNotes !== null && String(performanceNotes).trim())
+        ? String(performanceNotes).trim()
+        : ((workDescriptions && String(workDescriptions).trim()) || '');
+      const notes = rawDesc || 'Shift Completed';
+      const extraDetails = {
+        date,
+        siteName,
+        vendorName,
+        vendorContact,
+        workDescriptions: notes,
+        materialReceived: materialReceived !== undefined ? materialReceived : materialIssuance,
+        materialConsumed,
+        materialRemaining: materialRemaining !== undefined ? materialRemaining : materialBalance,
+        status: status !== undefined ? status : otherRemarks
+      };
       try {
-        const result = await db.clockOut(employeeId, location, notes, receivedAmount, expenseAmount, image);
+        const result = await db.clockOut(
+          employeeId,
+          location,
+          notes,
+          receivedAmount !== undefined ? receivedAmount : paymentReceived,
+          expenseAmount !== undefined ? expenseAmount : expenses,
+          image,
+          extraDetails
+        );
         return res.json({ success: true, data: result });
       } catch (err) {
         return res.status(400).json({ success: false, error: err.message });

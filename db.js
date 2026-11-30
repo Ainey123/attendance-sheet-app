@@ -456,6 +456,209 @@ function handleSupabaseError(error, operation) {
 
 let _lastAllocatedBillNum = 0;
 
+// ─── Team/Site Overview Work Record Helpers (100% compatible with live Supabase schema) ───
+function parseWorkRecordMeta(balancePayment) {
+  if (!balancePayment || typeof balancePayment !== 'string') return {};
+  const trimmed = balancePayment.trim();
+  if (!trimmed.startsWith('{')) return {};
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed === 'object' && parsed.__v) {
+      return parsed;
+    }
+  } catch (e) {}
+  return {};
+}
+
+function encodeWorkRecordMeta({ siteName = '', vendorName = '', vendorContact = '', materialConsumed = '', status = '' } = {}) {
+  return JSON.stringify({
+    __v: 1,
+    siteName: String(siteName || '').trim(),
+    vendorName: String(vendorName || '').trim(),
+    vendorContact: String(vendorContact || '').trim(),
+    materialConsumed: String(materialConsumed || '').trim(),
+    status: String(status || '').trim()
+  });
+}
+
+function normalizeWorkRecord(raw) {
+  if (!raw || typeof raw !== 'object') return raw;
+  const meta = parseWorkRecordMeta(raw.balancePayment);
+  const siteName = String(raw.siteName !== undefined && raw.siteName !== null && raw.siteName !== '' ? raw.siteName : (meta.siteName || '')).trim();
+  const vendorName = String(raw.vendorName !== undefined && raw.vendorName !== null && raw.vendorName !== '' ? raw.vendorName : (meta.vendorName || '')).trim();
+  const vendorContact = String(raw.vendorContact !== undefined && raw.vendorContact !== null && raw.vendorContact !== '' ? raw.vendorContact : (meta.vendorContact || '')).trim();
+  const materialReceived = String(raw.materialReceived ?? raw.materialIssuance ?? '').trim();
+  const materialConsumed = String(raw.materialConsumed !== undefined && raw.materialConsumed !== null && raw.materialConsumed !== '' ? raw.materialConsumed : (meta.materialConsumed || '')).trim();
+  const materialRemaining = String(raw.materialRemaining ?? raw.materialBalance ?? '').trim();
+  const status = String(raw.status || meta.status || raw.otherRemarks || '').trim();
+  const workDescriptions = String(raw.workDescriptions ?? raw.performedWork ?? '').trim();
+  const receivedAmount = Number(raw.receivedAmount ?? raw.paymentReceived ?? raw.paymentIssuance ?? 0) || 0;
+  const expenseAmount = Number(raw.expenseAmount ?? raw.expenses ?? 0) || 0;
+  const carriedOverBalance = Number(raw.carriedOverBalance || 0) || 0;
+  const remainingBalance = raw.remainingBalance !== undefined
+    ? (Number(raw.remainingBalance) || 0)
+    : (carriedOverBalance + receivedAmount - expenseAmount);
+
+  return {
+    ...raw,
+    siteName,
+    vendorName,
+    vendorContact,
+    performedWork: workDescriptions,
+    workDescriptions,
+    receivedAmount,
+    paymentReceived: receivedAmount,
+    paymentIssuance: receivedAmount,
+    expenseAmount,
+    expenses: expenseAmount,
+    carriedOverBalance,
+    remainingBalance,
+    remainingPayment: remainingBalance,
+    materialIssuance: materialReceived,
+    materialReceived,
+    materialConsumed,
+    materialBalance: materialRemaining,
+    materialRemaining,
+    otherRemarks: status,
+    status
+  };
+}
+
+function buildWorkRecordDbRow(input, existing = null) {
+  const prev = existing ? normalizeWorkRecord(existing) : {};
+  const has = (key) => input && Object.prototype.hasOwnProperty.call(input, key) && input[key] !== undefined;
+
+  const date = String(has('date') && input.date ? input.date : (prev.date || getLocalDateString())).trim();
+  const month = String(has('month') && input.month ? input.month : (date ? date.substring(0, 7) : (prev.month || getLocalDateString().substring(0, 7)))).trim();
+  const workDesc = has('performedWork')
+    ? String(input.performedWork ?? '').trim()
+    : (has('workDescriptions') ? String(input.workDescriptions ?? '').trim() : String(prev.performedWork || 'Shift Completed').trim());
+  const receivedVal = has('receivedAmount')
+    ? (Number(input.receivedAmount) || 0)
+    : (has('paymentReceived')
+        ? (Number(input.paymentReceived) || 0)
+        : (has('paymentIssuance') ? (Number(input.paymentIssuance) || 0) : (Number(prev.receivedAmount) || 0)));
+  const expenseVal = has('expenseAmount')
+    ? (Number(input.expenseAmount) || 0)
+    : (has('expenses') ? (Number(input.expenses) || 0) : (Number(prev.expenseAmount) || 0));
+
+  const siteName = has('siteName') ? String(input.siteName ?? '').trim() : String(prev.siteName || '').trim();
+  const vendorName = has('vendorName') ? String(input.vendorName ?? '').trim() : String(prev.vendorName || '').trim();
+  const vendorContact = has('vendorContact') ? String(input.vendorContact ?? '').trim() : String(prev.vendorContact || '').trim();
+  const materialReceived = has('materialReceived')
+    ? String(input.materialReceived ?? '').trim()
+    : (has('materialIssuance') ? String(input.materialIssuance ?? '').trim() : String(prev.materialReceived || '').trim());
+  const materialConsumed = has('materialConsumed')
+    ? String(input.materialConsumed ?? '').trim()
+    : String(prev.materialConsumed || '').trim();
+  const materialRemaining = has('materialRemaining')
+    ? String(input.materialRemaining ?? '').trim()
+    : (has('materialBalance') ? String(input.materialBalance ?? '').trim() : String(prev.materialRemaining || '').trim());
+  const status = has('status')
+    ? String(input.status ?? '').trim()
+    : (has('otherRemarks') ? String(input.otherRemarks ?? '').trim() : String(prev.status || '').trim());
+
+  const row = {
+    employeeId: has('employeeId') && input.employeeId ? input.employeeId : prev.employeeId,
+    employeeName: has('employeeName') && input.employeeName ? input.employeeName : (prev.employeeName || 'Employee'),
+    month,
+    date,
+    performedWork: workDesc || 'Shift Completed',
+    receivedAmount: receivedVal,
+    expenseAmount: expenseVal,
+    paymentIssuance: receivedVal,
+    balancePayment: encodeWorkRecordMeta({
+      siteName,
+      vendorName,
+      vendorContact,
+      materialConsumed,
+      status
+    }),
+    materialIssuance: materialReceived,
+    materialBalance: materialRemaining,
+    otherRemarks: status
+  };
+
+  if (existing && existing.id) row.id = existing.id;
+  if (existing && existing.createdAt) row.createdAt = existing.createdAt;
+  return row;
+}
+
+function processAndFilterWorkRecords(rawRecords, filters = {}) {
+  const normalized = (rawRecords || []).map(r => normalizeWorkRecord(r));
+
+  // Group by employeeId + month for chronological monthly running balance
+  const grouped = {};
+  normalized.forEach(r => {
+    const key = `${r.employeeId || 'unknown'}__${r.month || (r.date ? String(r.date).substring(0, 7) : '')}`;
+    if (!grouped[key]) grouped[key] = [];
+    grouped[key].push(r);
+  });
+
+  let processed = [];
+  for (const key in grouped) {
+    grouped[key].sort((a, b) => {
+      const dateCmp = String(a.date || '').localeCompare(String(b.date || ''));
+      if (dateCmp !== 0) return dateCmp;
+      return String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
+    });
+
+    let runningBalance = 0;
+    grouped[key].forEach(r => {
+      const received = Number(r.receivedAmount ?? r.paymentIssuance ?? 0) || 0;
+      const expense = Number(r.expenseAmount || 0) || 0;
+      r.carriedOverBalance = Math.round(runningBalance * 100) / 100;
+      r.remainingBalance = Math.round((runningBalance + received - expense) * 100) / 100;
+      r.remainingPayment = r.remainingBalance;
+      runningBalance = r.remainingBalance;
+      processed.push(r);
+    });
+  }
+
+  const { startDate, endDate, employeeName, siteName, search } = filters || {};
+
+  if (startDate && /^\d{4}-\d{2}-\d{2}$/.test(String(startDate).trim())) {
+    const sd = String(startDate).trim();
+    processed = processed.filter(r => String(r.date || '') >= sd);
+  }
+  if (endDate && /^\d{4}-\d{2}-\d{2}$/.test(String(endDate).trim())) {
+    const ed = String(endDate).trim();
+    processed = processed.filter(r => String(r.date || '') <= ed);
+  }
+  if (employeeName && String(employeeName).trim()) {
+    const q = String(employeeName).trim().toLowerCase();
+    processed = processed.filter(r =>
+      String(r.employeeName || '').toLowerCase().includes(q)
+    );
+  }
+  if (siteName && String(siteName).trim()) {
+    const q = String(siteName).trim().toLowerCase();
+    processed = processed.filter(r =>
+      String(r.siteName || '').toLowerCase().includes(q)
+    );
+  }
+  if (search && String(search).trim()) {
+    const q = String(search).trim().toLowerCase();
+    processed = processed.filter(r =>
+      String(r.employeeName || '').toLowerCase().includes(q) ||
+      String(r.siteName || '').toLowerCase().includes(q) ||
+      String(r.vendorName || '').toLowerCase().includes(q) ||
+      String(r.vendorContact || '').toLowerCase().includes(q) ||
+      String(r.performedWork || '').toLowerCase().includes(q) ||
+      String(r.materialReceived || '').toLowerCase().includes(q) ||
+      String(r.materialConsumed || '').toLowerCase().includes(q) ||
+      String(r.materialRemaining || '').toLowerCase().includes(q) ||
+      String(r.status || '').toLowerCase().includes(q)
+    );
+  }
+
+  return processed.sort((a, b) => {
+    const dateCmp = String(a.date || '').localeCompare(String(b.date || ''));
+    if (dateCmp !== 0) return dateCmp;
+    return String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
+  });
+}
+
 async function maybeRecoverSupabase() {
   if (!useLocalFallback || manualFallbackOverride || !supabase) return;
   const now = Date.now();
@@ -1426,13 +1629,39 @@ const db = {
     }
   },
 
-  async clockOut(employeeId, location, performanceNotes, receivedAmount, expenseAmount, image) {
+  async clockOut(employeeId, location, performanceNotes, receivedAmount, expenseAmount, image, extraDetails = {}) {
     await this.autoCompleteOldAttendance(employeeId).catch(() => {});
     const now = new Date();
     const today = getLocalDateString(now);
-    const finalNotes = (performanceNotes && String(performanceNotes).trim()) || 'Shift Completed';
-    const finalReceived = Number(receivedAmount) || 0;
-    const finalExpense = Number(expenseAmount) || 0;
+    const extra = (extraDetails && typeof extraDetails === 'object') ? extraDetails : {};
+    const workDate = (extra.date && /^\d{4}-\d{2}-\d{2}$/.test(String(extra.date).trim()))
+      ? String(extra.date).trim()
+      : today;
+    const rawDesc = (performanceNotes !== undefined && performanceNotes !== null && String(performanceNotes).trim())
+      ? String(performanceNotes).trim()
+      : ((extra.workDescriptions && String(extra.workDescriptions).trim()) || '');
+    const finalNotes = rawDesc || 'Shift Completed';
+    const finalReceived = Number(receivedAmount ?? extra.paymentReceived ?? 0) || 0;
+    const finalExpense = Number(expenseAmount ?? extra.expenses ?? 0) || 0;
+
+    const workInput = {
+      employeeId,
+      date: workDate,
+      month: workDate.substring(0, 7),
+      performedWork: finalNotes,
+      receivedAmount: finalReceived,
+      expenseAmount: finalExpense
+    };
+    if (extra.siteName !== undefined) workInput.siteName = extra.siteName;
+    if (extra.vendorName !== undefined) workInput.vendorName = extra.vendorName;
+    if (extra.vendorContact !== undefined) workInput.vendorContact = extra.vendorContact;
+    if (extra.materialReceived !== undefined) workInput.materialReceived = extra.materialReceived;
+    else if (extra.materialIssuance !== undefined) workInput.materialIssuance = extra.materialIssuance;
+    if (extra.materialConsumed !== undefined) workInput.materialConsumed = extra.materialConsumed;
+    if (extra.materialRemaining !== undefined) workInput.materialRemaining = extra.materialRemaining;
+    else if (extra.materialBalance !== undefined) workInput.materialBalance = extra.materialBalance;
+    if (extra.status !== undefined) workInput.status = extra.status;
+    else if (extra.otherRemarks !== undefined) workInput.otherRemarks = extra.otherRemarks;
 
     if (useLocalFallback) {
       const data = loadLocalData();
@@ -1492,30 +1721,26 @@ const db = {
 
       employee.status = 'OUT';
 
-      const monthStr = today.substring(0, 7);
-      const existingWr = (data.workRecords || []).find(w => w.employeeId === employeeId && w.date === today);
-      if (existingWr) {
-        existingWr.performedWork = finalNotes;
-        existingWr.receivedAmount = finalReceived;
-        existingWr.expenseAmount = finalExpense;
-        existingWr.paymentIssuance = finalReceived;
+      data.workRecords = data.workRecords || [];
+      const existingIdx = data.workRecords.findIndex(w => w.employeeId === employeeId && w.date === workDate);
+      let syncedWorkRecord = null;
+      if (existingIdx !== -1) {
+        const existingWr = data.workRecords[existingIdx];
+        const mergedRow = buildWorkRecordDbRow({ ...workInput, employeeName: employee.name }, existingWr);
+        mergedRow.id = existingWr.id;
+        mergedRow.createdAt = existingWr.createdAt || now.toISOString();
+        data.workRecords[existingIdx] = mergedRow;
+        syncedWorkRecord = normalizeWorkRecord(mergedRow);
       } else {
-        (data.workRecords = data.workRecords || []).push({
-          id: generateId('wr'),
-          employeeId,
-          employeeName: employee.name,
-          month: monthStr,
-          date: today,
-          performedWork: finalNotes,
-          receivedAmount: finalReceived,
-          expenseAmount: finalExpense,
-          paymentIssuance: finalReceived,
-          createdAt: now.toISOString()
-        });
+        const newRow = buildWorkRecordDbRow({ ...workInput, employeeName: employee.name });
+        newRow.id = generateId('wr');
+        newRow.createdAt = now.toISOString();
+        data.workRecords.push(newRow);
+        syncedWorkRecord = normalizeWorkRecord(newRow);
       }
 
       saveLocalData(data);
-      return { record, employee };
+      return { record, employee, workRecord: syncedWorkRecord };
     }
     try {
       const { data: employee, error: empError } = await supabase
@@ -1631,51 +1856,50 @@ const db = {
 
       if (empUpdateError) handleSupabaseError(empUpdateError, 'update employee status');
 
-      // Auto-sync work record in background
-      const monthStr = today.substring(0, 7);
-      (async () => {
-        try {
-          const { data: wrs } = await supabase
+      // Await work_records sync so Team/Site Overview entry is immediately available in Work & Payment
+      let syncedWorkRecord = null;
+      try {
+        const { data: wrs } = await supabase
+          .from('work_records')
+          .select('*')
+          .eq('employeeId', employeeId)
+          .eq('date', workDate);
+
+        if (wrs && wrs.length > 0) {
+          const existingWr = wrs[0];
+          const updateRow = buildWorkRecordDbRow({ ...workInput, employeeName: employee.name }, existingWr);
+          delete updateRow.id;
+          delete updateRow.createdAt;
+          const { data: updWr, error: wrUpdErr } = await supabase
             .from('work_records')
-            .select('*')
-            .eq('employeeId', employeeId)
-            .eq('date', today);
-
-          if (wrs && wrs.length > 0) {
-            await supabase
-              .from('work_records')
-              .update({
-                performedWork: finalNotes,
-                receivedAmount: finalReceived,
-                expenseAmount: finalExpense,
-                paymentIssuance: finalReceived
-              })
-              .eq('id', wrs[0].id);
-          } else {
-            await supabase.from('work_records').insert([{
-              id: generateId('wr'),
-              employeeId,
-              employeeName: employee.name,
-              month: monthStr,
-              date: today,
-              performedWork: finalNotes,
-              receivedAmount: finalReceived,
-              expenseAmount: finalExpense,
-              paymentIssuance: finalReceived,
-              createdAt: now.toISOString()
-            }]);
-          }
-        } catch (e) {
-          console.warn('[ClockOut] Auto work-record sync:', e.message);
+            .update(updateRow)
+            .eq('id', existingWr.id)
+            .select()
+            .single();
+          if (wrUpdErr) console.warn('[ClockOut] Work-record update warning:', wrUpdErr.message);
+          else syncedWorkRecord = normalizeWorkRecord(updWr);
+        } else {
+          const insertRow = buildWorkRecordDbRow({ ...workInput, employeeName: employee.name });
+          insertRow.id = generateId('wr');
+          insertRow.createdAt = now.toISOString();
+          const { data: insWr, error: wrInsErr } = await supabase
+            .from('work_records')
+            .insert([insertRow])
+            .select()
+            .single();
+          if (wrInsErr) console.warn('[ClockOut] Work-record insert warning:', wrInsErr.message);
+          else syncedWorkRecord = normalizeWorkRecord(insWr);
         }
-      })();
+      } catch (e) {
+        console.warn('[ClockOut] Auto work-record sync:', e.message);
+      }
 
-      return { record: updatedRecord, employee: updatedEmployee || employee };
+      return { record: updatedRecord, employee: updatedEmployee || employee, workRecord: syncedWorkRecord };
     } catch (error) {
       if (isQuotaOrNetworkError(error)) {
         console.warn('Supabase clockOut failed, automatically using local storage:', error.message || error);
         useLocalFallback = true;
-        return this.clockOut(employeeId, location, performanceNotes, receivedAmount, expenseAmount, image);
+        return this.clockOut(employeeId, location, performanceNotes, receivedAmount, expenseAmount, image, extraDetails);
       }
       handleSupabaseError(error, 'clock out');
     }
@@ -1881,60 +2105,47 @@ const db = {
   },
 
   // --- Work Records ---
-  async getWorkRecords(employeeId = null, month = null) {
-    if (useLocalFallback) {
+  async getWorkRecords(employeeId = null, month = null, filters = {}) {
+    await maybeRecoverSupabase();
+    if (useLocalFallback || !supabase) {
       const data = loadLocalData();
       let records = data.workRecords || [];
       if (employeeId) records = records.filter(r => r.employeeId === employeeId);
       if (month) records = records.filter(r => r.month === month);
-      
-      // Compute running balances
-      const recordsByEmployee = {};
-      records.forEach(r => {
-        if (!recordsByEmployee[r.employeeId]) recordsByEmployee[r.employeeId] = [];
-        recordsByEmployee[r.employeeId].push(r);
-      });
-
-      const processedRecords = [];
-      for (const empId in recordsByEmployee) {
-        let runningBalance = 0;
-        recordsByEmployee[empId].forEach(r => {
-          const received = Number(r.receivedAmount ?? r.paymentIssuance ?? 0);
-          const expense = Number(r.expenseAmount || 0);
-          r.carriedOverBalance = runningBalance;
-          r.remainingBalance = runningBalance + received - expense;
-          runningBalance = r.remainingBalance;
-          processedRecords.push(r);
-        });
-      }
-      return processedRecords.sort((a, b) => new Date(a.date) - new Date(b.date));
+      return processAndFilterWorkRecords(records, filters);
     }
     try {
-      let query = supabase.from('work_records').select('*').order('date', { ascending: true });
-      if (employeeId) query = query.eq('employeeId', employeeId);
-      if (month) query = query.eq('month', month);
+      const pageSize = 1000;
+      const allRecords = [];
+      let offset = 0;
+      while (offset < 10000) {
+        let query = supabase
+          .from('work_records')
+          .select('*')
+          .order('date', { ascending: true })
+          .range(offset, offset + pageSize - 1);
+        if (employeeId) query = query.eq('employeeId', employeeId);
+        if (month) query = query.eq('month', month);
 
-      const { data: records } = await query;
-      const recordsByEmployee = {};
-      (records || []).forEach(r => {
-        if (!recordsByEmployee[r.employeeId]) recordsByEmployee[r.employeeId] = [];
-        recordsByEmployee[r.employeeId].push(r);
-      });
-
-      const processedRecords = [];
-      for (const empId in recordsByEmployee) {
-        let runningBalance = 0;
-        recordsByEmployee[empId].forEach(r => {
-          const received = Number(r.receivedAmount ?? r.paymentIssuance ?? 0);
-          const expense = Number(r.expenseAmount || 0);
-          r.carriedOverBalance = runningBalance;
-          r.remainingBalance = runningBalance + received - expense;
-          runningBalance = r.remainingBalance;
-          processedRecords.push(r);
-        });
+        const { data: batch, error } = await query;
+        if (error) {
+          if (isQuotaOrNetworkError(error)) {
+            useLocalFallback = true;
+            return this.getWorkRecords(employeeId, month, filters);
+          }
+          handleSupabaseError(error, 'fetch work records');
+        }
+        if (!batch || batch.length === 0) break;
+        allRecords.push(...batch);
+        if (batch.length < pageSize) break;
+        offset += pageSize;
       }
-      return processedRecords.sort((a, b) => new Date(a.date) - new Date(b.date));
+      return processAndFilterWorkRecords(allRecords, filters);
     } catch (error) {
+      if (isQuotaOrNetworkError(error)) {
+        useLocalFallback = true;
+        return this.getWorkRecords(employeeId, month, filters);
+      }
       handleSupabaseError(error, 'fetch work records');
     }
   },
@@ -1996,50 +2207,100 @@ const db = {
   },
 
   async addWorkRecord(record) {
-    if (useLocalFallback) {
+    await maybeRecoverSupabase();
+    let resolvedEmployeeName = record.employeeName;
+    if (!resolvedEmployeeName && record.employeeId) {
+      try {
+        const emps = await this.getEmployees(true);
+        const found = (emps || []).find(e => e.id === record.employeeId);
+        if (found) resolvedEmployeeName = found.name;
+      } catch (e) {}
+    }
+
+    const dbRow = buildWorkRecordDbRow({
+      ...record,
+      employeeName: resolvedEmployeeName || record.employeeName || 'Employee'
+    });
+    dbRow.id = generateId('wr');
+    dbRow.createdAt = new Date().toISOString();
+
+    if (useLocalFallback || !supabase) {
       const data = loadLocalData();
-      const newRecord = { ...record, id: generateId('wr'), createdAt: new Date().toISOString() };
       data.workRecords = data.workRecords || [];
-      data.workRecords.push(newRecord);
+      data.workRecords.push(dbRow);
       saveLocalData(data);
-      return newRecord;
+      return normalizeWorkRecord(dbRow);
     }
     try {
-      const newRecord = {
-        ...record,
-        id: generateId('wr'),
-        createdAt: new Date().toISOString()
-      };
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('work_records')
-        .insert([newRecord])
+        .insert([dbRow])
         .select()
         .single();
-      return data;
+      if (error) {
+        if (isQuotaOrNetworkError(error)) {
+          useLocalFallback = true;
+          return this.addWorkRecord(record);
+        }
+        handleSupabaseError(error, 'add work record');
+      }
+      return normalizeWorkRecord(data || dbRow);
     } catch (error) {
+      if (isQuotaOrNetworkError(error)) {
+        useLocalFallback = true;
+        return this.addWorkRecord(record);
+      }
       handleSupabaseError(error, 'add work record');
     }
   },
 
   async updateWorkRecord(id, employeeId, updates) {
-    if (useLocalFallback) {
+    await maybeRecoverSupabase();
+    if (useLocalFallback || !supabase) {
       const data = loadLocalData();
-      const record = data.workRecords.find(r => r.id === id && r.employeeId === employeeId);
-      if (!record) throw new Error('Record not found');
-      Object.assign(record, updates);
+      const idx = (data.workRecords || []).findIndex(r => r.id === id && r.employeeId === employeeId);
+      if (idx === -1) throw new Error('Record not found');
+      const existing = data.workRecords[idx];
+      const updatedRow = buildWorkRecordDbRow({ ...updates, employeeId }, existing);
+      updatedRow.id = existing.id;
+      updatedRow.createdAt = existing.createdAt;
+      data.workRecords[idx] = updatedRow;
       saveLocalData(data);
-      return record;
+      return normalizeWorkRecord(updatedRow);
     }
     try {
-      const { data } = await supabase
+      const { data: existing, error: fetchErr } = await supabase
         .from('work_records')
-        .update(updates)
+        .select('*')
+        .eq('id', id)
+        .eq('employeeId', employeeId)
+        .single();
+      if (fetchErr || !existing) throw new Error('Record not found');
+
+      const updateRow = buildWorkRecordDbRow({ ...updates, employeeId }, existing);
+      delete updateRow.id;
+      delete updateRow.createdAt;
+
+      const { data, error } = await supabase
+        .from('work_records')
+        .update(updateRow)
         .eq('id', id)
         .eq('employeeId', employeeId)
         .select()
         .single();
-      return data;
+      if (error) {
+        if (isQuotaOrNetworkError(error)) {
+          useLocalFallback = true;
+          return this.updateWorkRecord(id, employeeId, updates);
+        }
+        handleSupabaseError(error, 'update work record');
+      }
+      return normalizeWorkRecord(data || { ...existing, ...updateRow });
     } catch (error) {
+      if (isQuotaOrNetworkError(error)) {
+        useLocalFallback = true;
+        return this.updateWorkRecord(id, employeeId, updates);
+      }
       handleSupabaseError(error, 'update work record');
     }
   },

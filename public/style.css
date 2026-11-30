@@ -3036,6 +3036,328 @@ tr:hover td {
   color: #64748b;
 }
 
+/* ==========================================================================
+   TEAM / SITE OVERVIEW SHEET (CLOCK-OUT PROMPT + WORK & PAYMENT)
+   ========================================================================== */
+
+.tso-sheet-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.85rem;
+  padding-bottom: 0.85rem;
+  margin-bottom: 1rem;
+  border-bottom: 2px solid var(--color-indigo);
+}
+
+.tso-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.tso-export-actions .btn-sm {
+  padding: 0.45rem 0.85rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  border-radius: 8px;
+}
+
+.tso-meta-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  margin-bottom: 1rem;
+  background: linear-gradient(135deg, rgba(30, 58, 95, 0.42), rgba(15, 23, 42, 0.6));
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  border-radius: 10px;
+}
+
+.tso-meta-field label {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #93c5fd;
+  margin-bottom: 0.3rem;
+}
+
+.tso-meta-field input {
+  width: 100%;
+  padding: 0.48rem 0.68rem;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, 0.3);
+  color: #f8fafc;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.tso-meta-field input[readonly] {
+  background: rgba(255, 255, 255, 0.04);
+  color: #cbd5e1;
+  cursor: default;
+}
+
+.tso-filter-panel {
+  background: rgba(15, 23, 42, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+
+.tso-scope-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+  margin-bottom: 0.85rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.tso-scope-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #94a3b8;
+}
+
+.tso-results-pill {
+  margin-left: auto;
+  font-size: 0.78rem;
+  color: #cbd5e1;
+  background: rgba(99, 102, 241, 0.16);
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.tso-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 0.75rem;
+  align-items: end;
+}
+
+.tso-filter-item label {
+  display: block;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #94a3b8;
+  margin-bottom: 0.3rem;
+  font-weight: 700;
+}
+
+.tso-filter-item input,
+.tso-filter-item select {
+  width: 100%;
+  padding: 0.48rem 0.68rem;
+  font-size: 0.84rem;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--border-color);
+  color: #fff;
+}
+
+.tso-excel-table {
+  min-width: 1320px;
+  font-size: 0.78rem;
+}
+
+.tso-excel-table th {
+  background: linear-gradient(180deg, rgba(30, 58, 95, 0.88), rgba(30, 41, 59, 0.92));
+  color: #f8fafc;
+  font-weight: 700;
+  text-align: center;
+  padding: 0.55rem 0.5rem;
+  white-space: nowrap;
+}
+
+.tso-excel-table td {
+  padding: 0.48rem 0.5rem;
+  vertical-align: middle;
+}
+
+.tso-excel-table tbody tr:nth-child(even) {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.tso-excel-table tbody tr:hover {
+  background: rgba(99, 102, 241, 0.08);
+}
+
+.tso-num-cell {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tso-signature-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-top: 0.85rem;
+  padding: 0.75rem 1.15rem;
+  background: rgba(15, 23, 42, 0.45);
+  border: 1px dashed rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.tso-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 0.75rem;
+}
+
+.tso-form-grid .tso-span-full {
+  grid-column: 1 / -1;
+}
+
+.tso-form-grid input,
+.tso-form-grid select,
+.tso-form-grid textarea {
+  width: 100%;
+  padding: 0.5rem 0.68rem;
+  border-radius: 7px;
+  border: 1px solid var(--border-color);
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 0.85rem;
+}
+
+.tso-form-grid input[readonly] {
+  background: rgba(255, 255, 255, 0.04);
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
+.tso-action-btns {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.btn-edit-work {
+  background: rgba(56, 189, 248, 0.15);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #38bdf8;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.2rem 0.45rem;
+}
+
+.btn-edit-work:hover {
+  background: rgba(56, 189, 248, 0.28);
+}
+
+.remarks-in-progress {
+  background: rgba(56, 189, 248, 0.2);
+  color: #7dd3fc;
+}
+
+.remarks-on-hold {
+  background: rgba(148, 163, 184, 0.22);
+  color: #cbd5e1;
+}
+
+/* Clock-Out Modal Team/Site Overview Form */
+.tso-clockout-meta-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 0.65rem;
+  padding: 0.75rem;
+  margin-bottom: 0.85rem;
+  background: rgba(30, 58, 95, 0.28);
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  border-radius: 10px;
+}
+
+.tso-clockout-section-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #93c5fd;
+  margin: 0.55rem 0 0.45rem;
+}
+
+.tso-clockout-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 0.65rem;
+  margin-bottom: 0.45rem;
+}
+
+.tso-clockout-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 0.65rem;
+  margin-bottom: 0.45rem;
+}
+
+.tso-clockout-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+}
+
+.tso-input {
+  width: 100%;
+  padding: 0.52rem 0.7rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  font-family: var(--font-ui);
+}
+
+.tso-input.tso-readonly {
+  background: rgba(255, 255, 255, 0.04);
+  color: #cbd5e1;
+  cursor: not-allowed;
+}
+
+#clockout-modal label {
+  font-weight: 600;
+  font-size: 0.8rem;
+  color: #e2e8f0;
+  margin-bottom: 0.25rem;
+  display: block;
+}
+
+@media (max-width: 640px) {
+  .tso-sheet-topbar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .tso-results-pill {
+    margin-left: 0;
+  }
+  .tso-signature-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+
 
 
 

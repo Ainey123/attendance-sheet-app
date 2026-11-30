@@ -37,10 +37,12 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=286">
+  <link rel="stylesheet" href="style.css?v=288">
 
-  <!-- html2pdf.js for generating monthly expense flow PDF reports -->
+  <!-- html2pdf.js for generating exact Team/Site Overview & expense PDF reports -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+  <!-- ExcelJS for generating exact-format styled .xlsx Excel sheets -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
   <!-- pdf.js for extracting text from uploaded PDF files -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script>
@@ -65,7 +67,7 @@
           </svg>
         </div>
         <div>
-          <h1 id="office-title" style="display:inline-flex; align-items:center;">Office Attendance <span style="font-size:0.68rem; padding:0.15rem 0.45rem; background:rgba(34,197,94,0.2); color:#4ade80; border:1px solid rgba(34,197,94,0.4); border-radius:12px; margin-left:0.5rem; font-weight:600;">v286 LIVE</span></h1>
+          <h1 id="office-title" style="display:inline-flex; align-items:center;">Office Attendance <span style="font-size:0.68rem; padding:0.15rem 0.45rem; background:rgba(34,197,94,0.2); color:#4ade80; border:1px solid rgba(34,197,94,0.4); border-radius:12px; margin-left:0.5rem; font-weight:600;">v288 LIVE</span></h1>
           <p class="subtitle">Daily Registry & Tracker</p>
         </div>
       </div>
@@ -303,103 +305,237 @@
             </div>
             </div><!-- /emp-pane-attendance -->
 
-            <!-- Monthly Work & Payment Record (employee fills individually) -->
+            <!-- Team/Site Overview — Work & Payment Record -->
             <div id="emp-pane-workrecord" class="emp-tab-pane hidden">
               <div class="work-record-sheet">
-                <h3 class="work-record-title">MONTHLY WORK &amp; PAYMENT RECORD</h3>
-
-                <div class="work-record-header-grid">
-                  <div class="form-group">
-                    <label for="emp-work-month">Month Name</label>
-                    <input type="month" id="emp-work-month" required>
+                <div class="tso-sheet-topbar">
+                  <div>
+                    <h3 class="work-record-title" style="margin-bottom: 0.2rem; border-bottom: none; padding-bottom: 0; text-align: left;">TEAM/SITE OVERVIEW SHEET</h3>
+                    <p class="text-muted" style="font-size: 0.8rem; margin: 0;">Work, Payment, Vendor &amp; Material Daily Registry (Auto-synced from Clock Out)</p>
                   </div>
-                  <div class="form-group">
-                    <label for="emp-work-name">Employee Name</label>
-                    <input type="text" id="emp-work-name" readonly>
-                  </div>
-                  <div class="form-group">
-                    <label for="emp-work-father">Father's Name</label>
-                    <input type="text" id="emp-work-father" placeholder="Enter father's name">
-                  </div>
-                  <div class="form-group" style="align-self: end; display: flex; gap: 0.5rem;">
-                    <button type="button" id="btn-save-work-profile" class="btn btn-secondary" style="flex: 1;">Save Header</button>
-                    <button type="button" id="btn-export-work-pdf" class="btn btn-primary" style="flex: 1;">Export PDF</button>
+                  <div class="tso-export-actions">
+                    <button type="button" id="btn-emp-export-work-excel" class="btn btn-success btn-sm">
+                      📊 Download Excel (.xlsx)
+                    </button>
+                    <button type="button" id="btn-export-work-pdf" class="btn btn-primary btn-sm">
+                      📄 Download PDF
+                    </button>
                   </div>
                 </div>
 
+                <!-- Official Sheet Header Strip (matches Row 2 of Excel template) -->
+                <div class="tso-meta-strip">
+                  <div class="tso-meta-field">
+                    <label for="emp-work-project-site">Project / Site:</label>
+                    <input type="text" id="emp-work-project-site" list="fes-site-suggestions" placeholder="All Sites (or type Project/Site)">
+                  </div>
+                  <div class="tso-meta-field">
+                    <label for="emp-work-meta-month">Month:</label>
+                    <input type="text" id="emp-work-meta-month" readonly>
+                  </div>
+                  <div class="tso-meta-field">
+                    <label for="emp-work-meta-year">Year:</label>
+                    <input type="text" id="emp-work-meta-year" readonly>
+                  </div>
+                  <div class="tso-meta-field">
+                    <label for="emp-work-name">Employee Name:</label>
+                    <input type="text" id="emp-work-name" readonly>
+                  </div>
+                </div>
+
+                <!-- Search & Filter Controls: Scope + Name + Site Name + Tenure-wise -->
+                <div class="tso-filter-panel">
+                  <div class="tso-scope-row">
+                    <span class="tso-scope-label">View Scope:</span>
+                    <button type="button" class="btn btn-sm btn-primary emp-work-scope-btn active" data-emp-work-scope="MY">
+                      👤 My Records
+                    </button>
+                    <button type="button" class="btn btn-sm btn-secondary emp-work-scope-btn" data-emp-work-scope="ALL">
+                      👥 All Team
+                    </button>
+                    <span id="emp-work-results-summary" class="tso-results-pill">Loading entries...</span>
+                  </div>
+
+                  <div class="tso-filter-grid">
+                    <div class="tso-filter-item">
+                      <label for="emp-work-search-name">🔍 Search by Name</label>
+                      <input type="text" id="emp-work-search-name" placeholder="Search employee name...">
+                    </div>
+                    <div class="tso-filter-item">
+                      <label for="emp-work-site-select">📍 Site Select</label>
+                      <select id="emp-work-site-select">
+                        <option value="">All Sites</option>
+                      </select>
+                    </div>
+                    <div class="tso-filter-item">
+                      <label for="emp-work-search-site">🏗️ Search by Site Name</label>
+                      <input type="text" id="emp-work-search-site" list="fes-site-suggestions" placeholder="Type site name...">
+                    </div>
+                    <div class="tso-filter-item">
+                      <label for="emp-work-tenure-preset">📅 Tenure-wise Search</label>
+                      <select id="emp-work-tenure-preset">
+                        <option value="THIS_MONTH" selected>This Month</option>
+                        <option value="ALL">All Time</option>
+                        <option value="TODAY">Today</option>
+                        <option value="LAST_7_DAYS">Last 7 Days</option>
+                        <option value="LAST_MONTH">Last Month</option>
+                        <option value="LAST_3_MONTHS">Last 3 Months</option>
+                        <option value="THIS_YEAR">This Year</option>
+                        <option value="CUSTOM">Custom Tenure Range</option>
+                      </select>
+                    </div>
+                    <div class="tso-filter-item">
+                      <label for="emp-work-month">Month / Year</label>
+                      <input type="month" id="emp-work-month">
+                    </div>
+                    <div class="tso-filter-item">
+                      <label for="emp-work-date-from">From Date</label>
+                      <input type="date" id="emp-work-date-from">
+                    </div>
+                    <div class="tso-filter-item">
+                      <label for="emp-work-date-to">To Date</label>
+                      <input type="date" id="emp-work-date-to">
+                    </div>
+                    <div class="tso-filter-item" style="align-self: end;">
+                      <button type="button" id="btn-emp-work-reset" class="btn btn-secondary btn-sm" style="width: 100%; padding: 0.52rem 0.75rem; font-weight: 700;">
+                        ✕ Reset Search
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Summary Totals Strip -->
+                <div class="work-summary-bar" id="emp-work-totals-bar">
+                  <div class="work-summary-item">
+                    <span class="work-summary-label">Total Entries</span>
+                    <span class="work-summary-value" id="emp-work-sum-count">0</span>
+                  </div>
+                  <div class="work-summary-item">
+                    <span class="work-summary-label">Total Payment Received</span>
+                    <span class="work-summary-value" id="emp-work-sum-received" style="color: #38bdf8;">PKR 0.00</span>
+                  </div>
+                  <div class="work-summary-item">
+                    <span class="work-summary-label">Total Expenses</span>
+                    <span class="work-summary-value" id="emp-work-sum-expenses" style="color: #fda4af;">PKR 0.00</span>
+                  </div>
+                  <div class="work-summary-item">
+                    <span class="work-summary-label">Net Remaining Payment</span>
+                    <span class="work-summary-value" id="emp-work-sum-remaining" style="color: #4ade80;">PKR 0.00</span>
+                  </div>
+                </div>
+
+                <!-- Exact 14-Column Excel Sheet Table -->
                 <div class="table-container work-record-table-wrap">
-                  <table id="emp-work-table" class="work-record-table">
+                  <table id="emp-work-table" class="work-record-table tso-excel-table">
                     <thead>
                       <tr>
-                        <th>S.No</th>
+                        <th>Sr. No</th>
                         <th>Date</th>
-                        <th>Performed Work</th>
-                        <th>Starting Balance (PKR)</th>
-                        <th>Amount Added (PKR)</th>
-                        <th>Expenses (PKR)</th>
-                        <th>Remaining Balance (PKR)</th>
-                        <th>Material Issuance</th>
-                        <th>Material Balance</th>
-                        <th>Other Remarks</th>
-                        <th></th>
+                        <th>Employee Name</th>
+                        <th>Site Name</th>
+                        <th>Vendor Name</th>
+                        <th>Vendor Contact</th>
+                        <th>Work Descriptions</th>
+                        <th>Payment Received</th>
+                        <th>Expenses</th>
+                        <th>Remaining Payment</th>
+                        <th>Material Received</th>
+                        <th>Material Consumed</th>
+                        <th>Material Remaining</th>
+                        <th>Status</th>
+                        <th>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
-                      <tr><td colspan="11" class="table-empty">No entries for this month yet.</td></tr>
+                      <tr><td colspan="15" class="table-empty">No entries found for the selected filters.</td></tr>
                     </tbody>
                   </table>
                 </div>
 
-                <div class="work-record-add panel" style="margin-top: 1rem;">
-                  <h4 class="panel-title" style="font-size: 1rem;">Add Daily Entry</h4>
+                <!-- Official Sheet Signature Strip -->
+                <div class="tso-signature-bar">
+                  <span>Prepared by: ______________</span>
+                  <span>Checked by: ______________</span>
+                  <span>Approved by: ______________</span>
+                </div>
+
+                <!-- Add / Edit Entry Form (Exact Same Schema as Clock-Out Prompt & Excel Sheet) -->
+                <div class="work-record-add panel" style="margin-top: 1.25rem;">
+                  <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.85rem;">
+                    <h4 class="panel-title" id="work-entry-form-heading" style="font-size: 1rem; margin: 0;">➕ Add Daily Team / Site Entry</h4>
+                    <button type="button" id="btn-cancel-work-edit" class="btn btn-secondary btn-sm hidden">Cancel Edit</button>
+                  </div>
                   <form id="form-add-work-entry" class="work-entry-form">
-                    <div class="work-entry-grid">
+                    <input type="hidden" id="work-entry-edit-id" value="">
+                    <div class="tso-form-grid">
                       <div class="form-group">
                         <label for="work-entry-date">Date *</label>
                         <input type="date" id="work-entry-date" required>
                       </div>
-                      <div class="form-group span-2">
-                        <label for="work-entry-work">Performed Work *</label>
-                        <textarea id="work-entry-work" rows="2" placeholder="Describe work performed..." required></textarea>
+                      <div class="form-group">
+                        <label for="work-entry-emp-name">Employee Name</label>
+                        <input type="text" id="work-entry-emp-name" readonly>
                       </div>
                       <div class="form-group">
-                        <label for="work-entry-starting-balance">Starting Balance (PKR)</label>
-                        <input type="number" id="work-entry-starting-balance" readonly placeholder="Auto-calculated">
-                        <small class="form-help-text">Carried over from previous entries</small>
+                        <label for="work-entry-site">Site Name</label>
+                        <input type="text" id="work-entry-site" list="fes-site-suggestions" placeholder="e.g. DHA Phase 6, Mana Wala">
                       </div>
                       <div class="form-group">
-                        <label for="work-entry-payment">Amount Added (PKR) *</label>
-                        <input type="number" id="work-entry-payment" min="0" step="0.01">
+                        <label for="work-entry-vendor-name">Vendor Name</label>
+                        <input type="text" id="work-entry-vendor-name" placeholder="Vendor / Supplier name">
+                      </div>
+                      <div class="form-group">
+                        <label for="work-entry-vendor-contact">Vendor Contact</label>
+                        <input type="tel" id="work-entry-vendor-contact" placeholder="e.g. 0300-1234567">
+                      </div>
+                      <div class="form-group">
+                        <label for="work-entry-remarks">Status</label>
+                        <select id="work-entry-remarks">
+                          <option value="">— Select Status —</option>
+                          <option value="Completed">Completed</option>
+                          <option value="In Progress">In Progress</option>
+                          <option value="Pending">Pending</option>
+                          <option value="Visit">Visit</option>
+                          <option value="Complications">Complications</option>
+                          <option value="On Hold">On Hold</option>
+                        </select>
+                      </div>
+                      <div class="form-group tso-span-full">
+                        <label for="work-entry-work">Work Descriptions *</label>
+                        <textarea id="work-entry-work" rows="2" placeholder="Describe work performed on site..." required></textarea>
+                      </div>
+                      <div class="form-group">
+                        <label for="work-entry-starting-balance">Previous Balance (PKR)</label>
+                        <input type="number" id="work-entry-starting-balance" readonly placeholder="0.00">
+                        <small class="form-help-text">Carried over from earlier entries</small>
+                      </div>
+                      <div class="form-group">
+                        <label for="work-entry-payment">Payment Received (PKR)</label>
+                        <input type="number" id="work-entry-payment" min="0" step="0.01" placeholder="0.00">
                       </div>
                       <div class="form-group">
                         <label for="work-entry-expense">Expenses (PKR)</label>
                         <input type="number" id="work-entry-expense" min="0" step="0.01" placeholder="0.00">
                       </div>
                       <div class="form-group">
-                        <label for="work-entry-remaining-balance">Remaining Balance (PKR)</label>
+                        <label for="work-entry-remaining-balance">Remaining Payment (PKR)</label>
                         <input type="number" id="work-entry-remaining-balance" readonly placeholder="Auto-calculated">
-                        <small class="form-help-text">Starting + Added - Expenses</small>
+                        <small class="form-help-text">Prev Bal + Received - Expenses</small>
                       </div>
                       <div class="form-group">
-                        <label for="work-entry-material">Material Issuance</label>
-                        <input type="text" id="work-entry-material" placeholder="e.g. MDF Sheet">
+                        <label for="work-entry-material">Material Received</label>
+                        <input type="text" id="work-entry-material" placeholder="e.g. 10 Coils Cable / 5 Bags">
                       </div>
                       <div class="form-group">
-                        <label for="work-entry-mat-balance">Material Balance</label>
-                        <input type="text" id="work-entry-mat-balance" placeholder="e.g. 26FT = 16MM">
+                        <label for="work-entry-mat-consumed">Material Consumed</label>
+                        <input type="text" id="work-entry-mat-consumed" placeholder="e.g. 6 Coils / 3 Bags">
                       </div>
                       <div class="form-group">
-                        <label for="work-entry-remarks">Other Remarks</label>
-                        <select id="work-entry-remarks">
-                          <option value="">— Select —</option>
-                          <option value="COMPLETE">COMPLETE</option>
-                          <option value="VISIT">VISIT</option>
-                          <option value="COMPLICATIONS">COMPLICATIONS</option>
-                          <option value="PENDING">PENDING</option>
-                        </select>
+                        <label for="work-entry-mat-balance">Material Remaining</label>
+                        <input type="text" id="work-entry-mat-balance" placeholder="Auto or e.g. 4 Coils / 2 Bags">
                       </div>
                     </div>
-                    <button type="submit" class="btn btn-primary" style="margin-top: 0.75rem;">Add Entry</button>
+                    <button type="submit" id="btn-submit-work-entry" class="btn btn-primary" style="margin-top: 0.85rem;">Add Entry</button>
                   </form>
                 </div>
               </div>
@@ -1351,75 +1487,143 @@
             </div>
           </div>
 
-          <!-- TAB 3: WORK & PAYMENT RECORDS -->
+          <!-- TAB 3: WORK & PAYMENT RECORDS (TEAM/SITE OVERVIEW SHEET) -->
           <div id="tab-workrecords" class="tab-pane">
-            <h2 class="admin-tab-title">Monthly Work &amp; Payment Records</h2>
-            <p class="panel-subtitle" style="margin-top: -1rem; margin-bottom: 1.25rem;">View each employee's monthly work log, payments, and materials — filled individually by staff.</p>
-
-            <div class="panel data-panel">
-              <div class="panel-header-actions">
-                <div class="table-filters">
-                  <div class="filter-group">
-                    <label for="admin-work-employee">Employee:</label>
-                    <select id="admin-work-employee">
-                      <option value="">Select employee...</option>
-                    </select>
-                  </div>
-                  <div class="filter-group">
-                    <label for="admin-work-month">Month:</label>
-                    <input type="month" id="admin-work-month">
-                  </div>
-                </div>
-                <button id="btn-export-work-csv" class="btn btn-secondary">
-                  Export CSV
+            <div class="tso-sheet-topbar" style="margin-bottom: 1rem;">
+              <div>
+                <h2 class="admin-tab-title" style="margin-bottom: 0.25rem;">TEAM/SITE OVERVIEW SHEET — Work &amp; Payment</h2>
+                <p class="panel-subtitle" style="margin: 0;">Search by Employee Name, Site Name, or Tenure and export exact Excel (.xlsx) &amp; PDF sheets.</p>
+              </div>
+              <div class="tso-export-actions">
+                <button type="button" id="btn-refresh-admin-work" class="btn btn-secondary btn-sm">
+                  🔄 Refresh
                 </button>
-                <button id="btn-export-work-pdf-admin" class="btn btn-primary">
-                  Export PDF
+                <button type="button" id="btn-export-work-excel-admin" class="btn btn-success btn-sm">
+                  📊 Download Excel (.xlsx)
                 </button>
-                <button id="btn-export-all-work-csv" class="btn btn-secondary">
-                  Export All Employees CSV
+                <button type="button" id="btn-export-work-pdf-admin" class="btn btn-primary btn-sm">
+                  📄 Download PDF
+                </button>
+                <button type="button" id="btn-export-work-csv" class="btn btn-secondary btn-sm">
+                  📥 Export CSV
                 </button>
               </div>
+            </div>
 
-              <div id="admin-work-summary" class="work-summary-bar hidden">
+            <div class="panel data-panel">
+              <!-- Admin Search & Filter Controls: Name + Site Name + Tenure-wise -->
+              <div class="tso-filter-panel" style="margin-top: 0;">
+                <div class="tso-filter-grid">
+                  <div class="tso-filter-item">
+                    <label for="admin-work-employee">👤 Employee Select</label>
+                    <select id="admin-work-employee">
+                      <option value="">All Employees</option>
+                    </select>
+                  </div>
+                  <div class="tso-filter-item">
+                    <label for="admin-work-search-name">🔍 Search by Name</label>
+                    <input type="text" id="admin-work-search-name" placeholder="Search employee name...">
+                  </div>
+                  <div class="tso-filter-item">
+                    <label for="admin-work-site-select">📍 Site Select</label>
+                    <select id="admin-work-site-select">
+                      <option value="">All Sites</option>
+                    </select>
+                  </div>
+                  <div class="tso-filter-item">
+                    <label for="admin-work-search-site">🏗️ Search by Site Name</label>
+                    <input type="text" id="admin-work-search-site" placeholder="Search site name...">
+                  </div>
+                  <div class="tso-filter-item">
+                    <label for="admin-work-tenure-preset">📅 Tenure-wise Search</label>
+                    <select id="admin-work-tenure-preset">
+                      <option value="THIS_MONTH" selected>This Month</option>
+                      <option value="ALL">All Time</option>
+                      <option value="TODAY">Today</option>
+                      <option value="LAST_7_DAYS">Last 7 Days</option>
+                      <option value="LAST_MONTH">Last Month</option>
+                      <option value="LAST_3_MONTHS">Last 3 Months</option>
+                      <option value="THIS_YEAR">This Year</option>
+                      <option value="CUSTOM">Custom Tenure Range</option>
+                    </select>
+                  </div>
+                  <div class="tso-filter-item">
+                    <label for="admin-work-month">Month / Year</label>
+                    <input type="month" id="admin-work-month">
+                  </div>
+                  <div class="tso-filter-item">
+                    <label for="admin-work-date-from">From Date</label>
+                    <input type="date" id="admin-work-date-from">
+                  </div>
+                  <div class="tso-filter-item">
+                    <label for="admin-work-date-to">To Date</label>
+                    <input type="date" id="admin-work-date-to">
+                  </div>
+                  <div class="tso-filter-item" style="align-self: end;">
+                    <button type="button" id="btn-admin-work-reset" class="btn btn-secondary btn-sm" style="width: 100%; padding: 0.52rem 0.75rem; font-weight: 700;">
+                      ✕ Reset Search
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="admin-work-summary" class="work-summary-bar">
                 <div class="work-summary-item">
                   <span class="work-summary-label">Employee</span>
-                  <span class="work-summary-value" id="admin-work-summary-name">—</span>
+                  <span class="work-summary-value" id="admin-work-summary-name">All Employees</span>
                 </div>
                 <div class="work-summary-item">
-                  <span class="work-summary-label">Father's Name</span>
-                  <span class="work-summary-value" id="admin-work-summary-father">—</span>
+                  <span class="work-summary-label">Project / Site</span>
+                  <span class="work-summary-value" id="admin-work-summary-site">All Sites</span>
                 </div>
                 <div class="work-summary-item">
                   <span class="work-summary-label">Total Entries</span>
                   <span class="work-summary-value" id="admin-work-summary-count">0</span>
                 </div>
                 <div class="work-summary-item">
-                  <span class="work-summary-label">Total Payment Issued</span>
-                  <span class="work-summary-value" id="admin-work-summary-payment">0</span>
+                  <span class="work-summary-label">Payment Received</span>
+                  <span class="work-summary-value" id="admin-work-summary-payment" style="color: #38bdf8;">PKR 0.00</span>
+                </div>
+                <div class="work-summary-item">
+                  <span class="work-summary-label">Expenses</span>
+                  <span class="work-summary-value" id="admin-work-summary-expenses" style="color: #fda4af;">PKR 0.00</span>
+                </div>
+                <div class="work-summary-item">
+                  <span class="work-summary-label">Remaining Payment</span>
+                  <span class="work-summary-value" id="admin-work-summary-remaining" style="color: #4ade80;">PKR 0.00</span>
                 </div>
               </div>
 
               <div class="table-container work-record-table-wrap">
-                <table id="admin-work-table" class="work-record-table">
+                <table id="admin-work-table" class="work-record-table tso-excel-table">
                   <thead>
                     <tr>
-                      <th>S.No</th>
+                      <th>Sr. No</th>
                       <th>Date</th>
-                      <th>Performed Work</th>
-                      <th>Starting Balance (PKR)</th>
-                      <th>Amount Added (PKR)</th>
-                      <th>Expenses (PKR)</th>
-                      <th>Remaining Balance (PKR)</th>
-                      <th>Material Issuance</th>
-                      <th>Material Balance</th>
-                      <th>Other Remarks</th>
+                      <th>Employee Name</th>
+                      <th>Site Name</th>
+                      <th>Vendor Name</th>
+                      <th>Vendor Contact</th>
+                      <th>Work Descriptions</th>
+                      <th>Payment Received</th>
+                      <th>Expenses</th>
+                      <th>Remaining Payment</th>
+                      <th>Material Received</th>
+                      <th>Material Consumed</th>
+                      <th>Material Remaining</th>
+                      <th>Status</th>
                     </tr>
                   </thead>
                   <tbody>
-                    <tr><td colspan="10" class="table-empty">Select an employee and month to view records.</td></tr>
+                    <tr><td colspan="14" class="table-empty">Loading Team/Site Overview records...</td></tr>
                   </tbody>
                 </table>
+              </div>
+
+              <div class="tso-signature-bar">
+                <span>Prepared by: ______________</span>
+                <span>Checked by: ______________</span>
+                <span>Approved by: ______________</span>
               </div>
             </div>
           </div>
@@ -2790,71 +2994,143 @@
     </div>
   </div>
 
-  <!-- Clock-Out Details Modal -->
+  <!-- Clock-Out Details Modal (TEAM/SITE OVERVIEW SHEET Format) -->
   <div id="clockout-modal" class="modal-overlay hidden">
-    <div class="modal-content" style="max-width: 520px; width: 95%; max-height: calc(100vh - 2rem); display: flex; flex-direction: column;">
+    <div class="modal-content" style="max-width: 740px; width: 96%; max-height: calc(100vh - 2rem); display: flex; flex-direction: column;">
       <div class="modal-header" style="flex-shrink: 0;">
-        <h3 class="modal-title">Clock Out Details</h3>
+        <div>
+          <h3 class="modal-title" style="margin: 0;">📋 TEAM / SITE OVERVIEW — Clock Out</h3>
+          <p style="margin: 0.2rem 0 0; font-size: 0.78rem; color: var(--text-muted);">All details below save directly to your Work &amp; Payment sheet.</p>
+        </div>
         <button id="btn-close-clockout-modal" class="btn-close">
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
             <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
           </svg>
         </button>
       </div>
-      <div class="modal-body" style="overflow-y: auto; flex: 1 1 auto; padding: 1.25rem 1.5rem; display: flex; flex-direction: column;">
+      <div class="modal-body" style="overflow-y: auto; flex: 1 1 auto; padding: 1.15rem 1.4rem; display: flex; flex-direction: column;">
         <form id="form-clockout-details" class="admin-form" novalidate onsubmit="submitClockOutDetails(event); return false;" style="display: flex; flex-direction: column; flex: 1;">
+
+          <!-- Sheet Header Row (Date, Employee Name, Month / Year) -->
+          <div class="tso-clockout-meta-row">
+            <div class="form-group" style="margin: 0;">
+              <label for="clockout-date">Date</label>
+              <input type="date" id="clockout-date" class="tso-input" />
+            </div>
+            <div class="form-group" style="margin: 0;">
+              <label for="clockout-employee-name">Employee Name</label>
+              <input type="text" id="clockout-employee-name" class="tso-input tso-readonly" readonly />
+            </div>
+            <div class="form-group" style="margin: 0;">
+              <label for="clockout-month-year">Month / Year</label>
+              <input type="text" id="clockout-month-year" class="tso-input tso-readonly" readonly />
+            </div>
+          </div>
+
+          <!-- Site & Vendor Section -->
+          <div class="tso-clockout-section-label">📍 Site &amp; Vendor Information</div>
+          <div class="tso-clockout-grid-3">
+            <div class="form-group" style="margin: 0;">
+              <label for="clockout-site-name">Site Name</label>
+              <input type="text" id="clockout-site-name" class="tso-input" list="fes-site-suggestions" placeholder="e.g. DHA Phase 6, Mana Wala Branch" />
+            </div>
+            <div class="form-group" style="margin: 0;">
+              <label for="clockout-vendor-name">Vendor Name</label>
+              <input type="text" id="clockout-vendor-name" class="tso-input" placeholder="Enter vendor / supplier name" />
+            </div>
+            <div class="form-group" style="margin: 0;">
+              <label for="clockout-vendor-contact">Vendor Contact</label>
+              <input type="tel" id="clockout-vendor-contact" class="tso-input" placeholder="e.g. 0300-1234567" />
+            </div>
+          </div>
+
+          <!-- Work Descriptions -->
+          <div class="tso-clockout-section-label">📝 Work Descriptions</div>
           <div class="form-group" style="margin-bottom: 0.85rem;">
-            <label for="performance-notes" style="font-weight: 600; font-size: 0.88rem;">Performance Notes</label>
-            <textarea id="performance-notes" placeholder="Enter performance notes (defaults to Shift Completed)..." style="width:100%;height:65px;padding:0.5rem 0.75rem;border-radius:var(--radius-md);border:1px solid var(--border-color);background:rgba(0,0,0,0.25);color:var(--text-primary);font-size:0.9rem;resize:vertical;"></textarea>
+            <textarea id="performance-notes" class="tso-input" placeholder="Enter work descriptions performed today (defaults to Shift Completed)..." style="height: 68px; resize: vertical;"></textarea>
           </div>
 
-          <!-- 2-Column Responsive Grid for Balances & Expenses -->
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem; margin-bottom: 0.85rem;">
-            <div class="form-group" style="margin-bottom: 0;">
-              <label for="clockout-starting-balance" style="font-weight: 600; font-size: 0.82rem; color: #94a3b8;">Starting Balance (PKR)</label>
-              <input type="number" id="clockout-starting-balance" readonly placeholder="0.00" style="width:100%;padding:0.55rem 0.75rem;border-radius:var(--radius-md);border:1px solid var(--border-color);background:rgba(255,255,255,0.03);color:var(--text-primary);font-size:0.9rem;cursor:not-allowed;"/>
-              <small class="form-help-text" style="font-size: 0.72rem; color: var(--text-muted);">From previous remaining</small>
+          <!-- Payment Section -->
+          <div class="tso-clockout-section-label">💰 Payment Details (PKR)</div>
+          <div class="tso-clockout-grid-4">
+            <div class="form-group" style="margin: 0;">
+              <label for="clockout-starting-balance" style="color: #94a3b8;">Previous Balance</label>
+              <input type="number" id="clockout-starting-balance" class="tso-input tso-readonly" readonly placeholder="0.00" />
+              <small class="form-help-text" style="font-size: 0.7rem; color: var(--text-muted);">Carried over</small>
             </div>
-            <div class="form-group" style="margin-bottom: 0;">
-              <label for="clockout-received" style="font-weight: 600; font-size: 0.82rem; color: #f1f5f9;">New Amount Added (PKR) <span style="color: #38bdf8;">*</span></label>
-              <input type="number" id="clockout-received" placeholder="0.00" min="0" step="0.01" style="width:100%;padding:0.55rem 0.75rem;border-radius:var(--radius-md);border:1px solid var(--border-color);background:rgba(0,0,0,0.25);color:var(--text-primary);font-size:0.9rem;"/>
-              <small class="form-help-text" style="font-size: 0.72rem; color: var(--text-muted);">Income / cash received today</small>
+            <div class="form-group" style="margin: 0;">
+              <label for="clockout-received">Payment Received</label>
+              <input type="number" id="clockout-received" class="tso-input" placeholder="0.00" min="0" step="0.01" />
+              <small class="form-help-text" style="font-size: 0.7rem; color: var(--text-muted);">Cash / payment received</small>
             </div>
-            <div class="form-group" style="margin-bottom: 0;">
-              <label for="clockout-expense" style="font-weight: 600; font-size: 0.82rem; color: #f1f5f9;">Today's Expenses (PKR)</label>
-              <input type="number" id="clockout-expense" placeholder="0.00" min="0" step="0.01" style="width:100%;padding:0.55rem 0.75rem;border-radius:var(--radius-md);border:1px solid var(--border-color);background:rgba(0,0,0,0.25);color:var(--text-primary);font-size:0.9rem;"/>
-              <small class="form-help-text" style="font-size: 0.72rem; color: var(--text-muted);">Spent today</small>
+            <div class="form-group" style="margin: 0;">
+              <label for="clockout-expense">Expenses</label>
+              <input type="number" id="clockout-expense" class="tso-input" placeholder="0.00" min="0" step="0.01" />
+              <small class="form-help-text" style="font-size: 0.7rem; color: var(--text-muted);">Spent today</small>
             </div>
-            <div class="form-group" style="margin-bottom: 0;">
-              <label for="clockout-balance" style="font-weight: 600; font-size: 0.82rem; color: #4ade80;">Remaining Balance (PKR)</label>
-              <input type="number" id="clockout-balance" readonly placeholder="Auto-calculated" style="width:100%;padding:0.55rem 0.75rem;border-radius:var(--radius-md);border:1px solid rgba(74,222,128,0.3);background:rgba(74,222,128,0.06);color:#4ade80;font-size:0.9rem;font-weight:700;cursor:not-allowed;"/>
-              <small class="form-help-text" style="font-size: 0.72rem; color: var(--text-muted);">Starting + Added - Expenses</small>
+            <div class="form-group" style="margin: 0;">
+              <label for="clockout-balance" style="color: #4ade80;">Remaining Payment</label>
+              <input type="number" id="clockout-balance" class="tso-input" readonly placeholder="Auto-calculated" style="border-color: rgba(74,222,128,0.35); background: rgba(74,222,128,0.08); color: #4ade80; font-weight: 700; cursor: not-allowed;" />
+              <small class="form-help-text" style="font-size: 0.7rem; color: var(--text-muted);">Prev + Recv - Exp</small>
             </div>
           </div>
 
-          <!-- Attach Photo -->
-          <div class="form-group" style="margin-bottom: 1rem;">
-            <label for="clockout-photo" style="font-weight: 600; font-size: 0.85rem;">Attach Photo (Optional)</label>
-            <div class="image-upload-wrapper" style="margin-top:0.25rem;">
-              <input type="file" id="clockout-photo" accept="image/*" capture="environment" style="display:none;" />
-              <button type="button" id="btn-trigger-camera" class="btn btn-secondary" style="width:100%;display:flex;align-items:center;justify-content:center;gap:0.5rem;padding:0.55rem;background:rgba(255,255,255,0.05);border:1px dashed var(--border-color);border-radius:var(--radius-md);font-size:0.88rem;">
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width:18px;height:18px;">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M6.827 6.175A2.31 2.31 0 015.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 002.25 2.25h15c2.486 0 4.5-2.014 4.5-4.5V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 00-1.134-.175 2.31 2.31 0 01-1.64-1.055l-.822-1.316a2.192 2.192 0 00-1.736-1.039 48.774 48.774 0 00-5.232 0 2.192 2.192 0 00-1.736 1.039l-.821 1.316z" />
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 12.75a4.5 4.5 0 11-9 0 4.5 4.5 0 019 0zM18.75 10.5h.008v.008h-.008V10.5z" />
-                </svg>
-                <span>Take or Choose Photo</span>
-              </button>
-              <div id="photo-preview-container" class="hidden" style="margin-top:0.5rem;position:relative;text-align:center;border-radius:var(--radius-md);overflow:hidden;border:1px solid var(--border-color);background:rgba(0,0,0,0.4);">
-                <img id="photo-preview" src="" alt="Work photo preview" style="max-width:100%;max-height:160px;display:block;margin:0 auto;object-fit:contain;" />
-                <button type="button" id="btn-remove-photo" style="position:absolute;top:5px;right:5px;background:rgba(220,53,69,0.85);color:#fff;border:none;border-radius:50%;width:26px;height:26px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-weight:bold;font-size:14px;box-shadow:0 2px 4px rgba(0,0,0,0.3);line-height:22px;padding:0;">×</button>
+          <!-- Material Section -->
+          <div class="tso-clockout-section-label">📦 Material Details</div>
+          <div class="tso-clockout-grid-3">
+            <div class="form-group" style="margin: 0;">
+              <label for="clockout-material-received">Material Received</label>
+              <input type="text" id="clockout-material-received" class="tso-input" placeholder="e.g. 10 Coils / 5 Bags" />
+            </div>
+            <div class="form-group" style="margin: 0;">
+              <label for="clockout-material-consumed">Material Consumed</label>
+              <input type="text" id="clockout-material-consumed" class="tso-input" placeholder="e.g. 6 Coils / 3 Bags" />
+            </div>
+            <div class="form-group" style="margin: 0;">
+              <label for="clockout-material-remaining">Material Remaining</label>
+              <input type="text" id="clockout-material-remaining" class="tso-input" placeholder="Auto or e.g. 4 Coils / 2 Bags" />
+            </div>
+          </div>
+
+          <!-- Status & Photo -->
+          <div class="tso-clockout-grid-2" style="margin-top: 0.85rem; margin-bottom: 1rem;">
+            <div class="form-group" style="margin: 0;">
+              <label for="clockout-status">Status</label>
+              <select id="clockout-status" class="tso-input">
+                <option value="">— Select Status —</option>
+                <option value="Completed">Completed</option>
+                <option value="In Progress">In Progress</option>
+                <option value="Pending">Pending</option>
+                <option value="Visit">Visit</option>
+                <option value="Complications">Complications</option>
+                <option value="On Hold">On Hold</option>
+              </select>
+            </div>
+
+            <div class="form-group" style="margin: 0;">
+              <label for="clockout-photo">Attach Photo (Optional)</label>
+              <div class="image-upload-wrapper">
+                <input type="file" id="clockout-photo" accept="image/*" capture="environment" style="display:none;" />
+                <button type="button" id="btn-trigger-camera" class="btn btn-secondary" style="width:100%;display:flex;align-items:center;justify-content:center;gap:0.5rem;padding:0.52rem;background:rgba(255,255,255,0.05);border:1px dashed var(--border-color);border-radius:var(--radius-md);font-size:0.86rem;">
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width:17px;height:17px;">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6.827 6.175A2.31 2.31 0 015.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 002.25 2.25h15c2.486 0 4.5-2.014 4.5-4.5V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 00-1.134-.175 2.31 2.31 0 01-1.64-1.055l-.822-1.316a2.192 2.192 0 00-1.736-1.039 48.774 48.774 0 00-5.232 0 2.192 2.192 0 00-1.736 1.039l-.821 1.316z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 12.75a4.5 4.5 0 11-9 0 4.5 4.5 0 019 0zM18.75 10.5h.008v.008h-.008V10.5z" />
+                  </svg>
+                  <span>Take or Choose Photo</span>
+                </button>
               </div>
             </div>
+          </div>
+
+          <div id="photo-preview-container" class="hidden" style="margin-bottom:0.85rem;position:relative;text-align:center;border-radius:var(--radius-md);overflow:hidden;border:1px solid var(--border-color);background:rgba(0,0,0,0.4);">
+            <img id="photo-preview" src="" alt="Work photo preview" style="max-width:100%;max-height:150px;display:block;margin:0 auto;object-fit:contain;" />
+            <button type="button" id="btn-remove-photo" style="position:absolute;top:5px;right:5px;background:rgba(220,53,69,0.85);color:#fff;border:none;border-radius:50%;width:26px;height:26px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-weight:bold;font-size:14px;box-shadow:0 2px 4px rgba(0,0,0,0.3);line-height:22px;padding:0;">×</button>
           </div>
 
           <!-- Sticky Submit Button Footer -->
           <div style="position: sticky; bottom: 0; background: var(--bg-secondary); padding-top: 0.75rem; border-top: 1px solid var(--border-color); margin-top: auto; z-index: 10;">
             <button type="submit" id="btn-submit-clockout" class="btn btn-primary btn-full" style="padding: 0.75rem 1rem; font-size: 1rem; font-weight: 700; background: linear-gradient(135deg, #ef4444, #dc2626); border: none; box-shadow: 0 4px 14px rgba(220, 38, 38, 0.4); cursor: pointer;">
-              Submit Clock Out
+              Submit Clock Out &amp; Save Sheet Entry
             </button>
           </div>
         </form>
@@ -3998,6 +4274,6 @@ This action cannot be undone.</p>
 
   <!-- Script Load -->
   <script src="store.js?v=14"></script>
-  <script src="app.js?v=286"></script>
+  <script src="app.js?v=288"></script>
 </body>
 </html>

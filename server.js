@@ -350,13 +350,56 @@ app.post('/api/attendance/clock-in', async (req, res) => {
 
 // Clock Out
 app.post('/api/attendance/clock-out', async (req, res) => {
-  const { employeeId, location, performanceNotes, receivedAmount, expenseAmount, image } = req.body;
+  const {
+    employeeId,
+    location,
+    performanceNotes,
+    workDescriptions,
+    receivedAmount,
+    paymentReceived,
+    expenseAmount,
+    expenses,
+    image,
+    date,
+    siteName,
+    vendorName,
+    vendorContact,
+    materialReceived,
+    materialIssuance,
+    materialConsumed,
+    materialRemaining,
+    materialBalance,
+    status,
+    otherRemarks
+  } = req.body;
   if (!employeeId) {
     return res.status(400).json({ error: 'Employee ID is required.' });
   }
-  const notes = (performanceNotes && String(performanceNotes).trim()) || 'Shift Completed';
+  const rawDesc = (performanceNotes !== undefined && performanceNotes !== null && String(performanceNotes).trim())
+    ? String(performanceNotes).trim()
+    : ((workDescriptions && String(workDescriptions).trim()) || '');
+  const notes = rawDesc || 'Shift Completed';
+  const extraDetails = {
+    date,
+    siteName,
+    vendorName,
+    vendorContact,
+    workDescriptions: notes,
+    materialReceived: materialReceived !== undefined ? materialReceived : materialIssuance,
+    materialConsumed,
+    materialRemaining: materialRemaining !== undefined ? materialRemaining : materialBalance,
+    status: status !== undefined ? status : otherRemarks
+  };
   try {
-    const result = await db.clockOut(employeeId, location, notes, receivedAmount, expenseAmount, image);
+    const result = await db.clockOut(
+      employeeId,
+      location,
+      notes,
+      receivedAmount !== undefined ? receivedAmount : paymentReceived,
+      expenseAmount !== undefined ? expenseAmount : expenses,
+      image,
+      extraDetails
+    );
     res.json({ success: true, message: 'Clocked out successfully!', data: result });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
@@ -366,9 +409,15 @@ app.post('/api/attendance/clock-out', async (req, res) => {
 // --- Work & Payment Records ---
 
 app.get('/api/work-records', async (req, res) => {
-  const { employeeId, month } = req.query;
+  const { employeeId, month, startDate, endDate, employeeName, siteName, search } = req.query;
   try {
-    const records = await db.getWorkRecords(employeeId || null, month || null);
+    const records = await db.getWorkRecords(employeeId || null, month || null, {
+      startDate: startDate || null,
+      endDate: endDate || null,
+      employeeName: employeeName || null,
+      siteName: siteName || null,
+      search: search || null
+    });
     res.json(records);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -402,15 +451,23 @@ app.post('/api/work-records/profile', async (req, res) => {
 });
 
 app.post('/api/work-records', async (req, res) => {
-  const { employeeId, month, date, performedWork } = req.body;
-  if (!employeeId || !month || !date) {
+  const { employeeId, month, date, performedWork, workDescriptions } = req.body;
+  const resolvedMonth = month || (date ? String(date).substring(0, 7) : '');
+  const resolvedWork = (performedWork !== undefined && performedWork !== null && String(performedWork).trim())
+    ? String(performedWork).trim()
+    : (workDescriptions ? String(workDescriptions).trim() : '');
+  if (!employeeId || !resolvedMonth || !date) {
     return res.status(400).json({ error: 'employeeId, month, and date are required.' });
   }
-  if (!performedWork || !String(performedWork).trim()) {
-    return res.status(400).json({ error: 'Performed work description is required.' });
+  if (!resolvedWork) {
+    return res.status(400).json({ error: 'Work description is required.' });
   }
   try {
-    const record = await db.addWorkRecord(req.body);
+    const record = await db.addWorkRecord({
+      ...req.body,
+      month: resolvedMonth,
+      performedWork: resolvedWork
+    });
     res.status(201).json({ success: true, record });
   } catch (err) {
     res.status(500).json({ error: err.message });

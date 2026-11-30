@@ -395,10 +395,18 @@ const API = {
       body: JSON.stringify({ employeeId, location })
     });
   },
-  clockOut: (employeeId, location, performanceNotes, receivedAmount, expenseAmount, image) => fetchJson('/api/attendance/clock-out', {
+  clockOut: (employeeId, location, performanceNotes, receivedAmount, expenseAmount, image, extraDetails = {}) => fetchJson('/api/attendance/clock-out', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ employeeId, location, performanceNotes, receivedAmount, expenseAmount, image })
+    body: JSON.stringify({
+      employeeId,
+      location,
+      performanceNotes,
+      receivedAmount,
+      expenseAmount,
+      image,
+      ...(extraDetails && typeof extraDetails === 'object' ? extraDetails : {})
+    })
   }),
   verifyEmployeePin: (employeeId, pin) => fetchJson('/api/employees/verify-pin', {
     method: 'POST',
@@ -410,12 +418,19 @@ const API = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ employeeId, oldPin, newPin })
   }),
-  getWorkRecords: (employeeId, month) => {
-    let url = '/api/work-records?';
+  getWorkRecords: (employeeId, month, filters = {}) => {
     const params = [];
     if (employeeId) params.push(`employeeId=${encodeURIComponent(employeeId)}`);
     if (month) params.push(`month=${encodeURIComponent(month)}`);
-    return fetch(url + params.join('&')).then(r => r.json());
+    if (filters && typeof filters === 'object') {
+      if (filters.startDate) params.push(`startDate=${encodeURIComponent(filters.startDate)}`);
+      if (filters.endDate) params.push(`endDate=${encodeURIComponent(filters.endDate)}`);
+      if (filters.employeeName) params.push(`employeeName=${encodeURIComponent(filters.employeeName)}`);
+      if (filters.siteName) params.push(`siteName=${encodeURIComponent(filters.siteName)}`);
+      if (filters.search) params.push(`search=${encodeURIComponent(filters.search)}`);
+    }
+    const qs = params.length ? `?${params.join('&')}` : '';
+    return fetch('/api/work-records' + qs).then(r => r.json());
   },
   getWorkProfile: (employeeId, month) =>
     fetch(`/api/work-records/profile?employeeId=${encodeURIComponent(employeeId)}&month=${encodeURIComponent(month)}`).then(r => r.json()),
@@ -426,6 +441,11 @@ const API = {
   }).then(r => r.json()),
   addWorkRecord: (data) => fetch('/api/work-records', {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  }).then(r => r.json()),
+  updateWorkRecord: (id, data) => fetch(`/api/work-records/${encodeURIComponent(id)}`, {
+    method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data)
   }).then(r => r.json()),
@@ -592,24 +612,68 @@ function getCurrentMonthString() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
+function tsoEscapeHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function formatWorkDateDisplay(isoDate) {
   if (!isoDate) return '-';
-  const parts = isoDate.split('-');
-  if (parts.length === 3) return `${parseInt(parts[2], 10)}-${parseInt(parts[1], 10)}`;
+  const parts = String(isoDate).split('-');
+  if (parts.length === 3) return `${parts[2]}-${parts[1]}-${parts[0]}`;
   return isoDate;
+}
+
+function formatMonthYearLabel(isoDateOrMonth) {
+  if (!isoDateOrMonth) return { monthName: '', year: '', combined: '' };
+  const parts = String(isoDateOrMonth).split('-');
+  const year = parts[0] || '';
+  const monthIdx = parseInt(parts[1], 10) - 1;
+  const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const monthName = (monthIdx >= 0 && monthIdx < 12) ? months[monthIdx] : '';
+  return { monthName, year, combined: monthName && year ? `${monthName} ${year}` : (isoDateOrMonth || '') };
+}
+
+function computeMaterialRemainingSuggestion(receivedStr, consumedStr) {
+  const r = String(receivedStr || '').trim();
+  const c = String(consumedStr || '').trim();
+  if (!r || !c) return null;
+  const rx = /^(\d+(?:\.\d+)?)\s*(.*)$/;
+  const mr = r.match(rx);
+  const mc = c.match(rx);
+  if (!mr || !mc) return null;
+  const rNum = parseFloat(mr[1]);
+  const cNum = parseFloat(mc[1]);
+  if (isNaN(rNum) || isNaN(cNum)) return null;
+  const rUnit = (mr[2] || '').trim();
+  const cUnit = (mc[2] || '').trim();
+  if (rUnit && cUnit && rUnit.toLowerCase() !== cUnit.toLowerCase()) return null;
+  const diff = Math.round((rNum - cNum) * 100) / 100;
+  const unit = rUnit || cUnit;
+  return unit ? `${diff} ${unit}` : String(diff);
 }
 
 function formatRemarksBadge(remark) {
   if (!remark) return '<span class="text-muted">—</span>';
+  const raw = String(remark).trim();
+  const upper = raw.toUpperCase();
   const cls = {
     COMPLETE: 'remarks-complete',
+    COMPLETED: 'remarks-complete',
+    'IN PROGRESS': 'remarks-in-progress',
     VISIT: 'remarks-visit',
     COMPLICATIONS: 'remarks-complications',
-    PENDING: 'remarks-pending'
-  }[(remark || '').toUpperCase()] || '';
+    PENDING: 'remarks-pending',
+    'ON HOLD': 'remarks-on-hold'
+  }[upper] || '';
+  const safe = tsoEscapeHtml(raw);
   return cls
-    ? `<span class="remarks-badge ${cls}">${remark}</span>`
-    : remark;
+    ? `<span class="remarks-badge ${cls}">${safe}</span>`
+    : safe;
 }
 
 // Helper: Format datetime for table display
@@ -1211,38 +1275,103 @@ async function handleClockIn() {
   }
 }
 
+function updateClockOutMonthYearDisplay() {
+  const dateVal = document.getElementById('clockout-date')?.value || getLocalDateString();
+  const myEl = document.getElementById('clockout-month-year');
+  if (myEl) {
+    const info = formatMonthYearLabel(dateVal);
+    myEl.value = info.combined;
+  }
+}
+
+function updateClockOutMaterialRemaining() {
+  const recvEl = document.getElementById('clockout-material-received');
+  const consEl = document.getElementById('clockout-material-consumed');
+  const remEl = document.getElementById('clockout-material-remaining');
+  if (!recvEl || !consEl || !remEl) return;
+  const suggestion = computeMaterialRemainingSuggestion(recvEl.value, consEl.value);
+  if (suggestion !== null) {
+    remEl.value = suggestion;
+  }
+}
+
 async function openClockOutModal() {
   const modal = document.getElementById('clockout-modal');
   if (!modal) return;
   modal.classList.remove('hidden');
-  document.getElementById('performance-notes').value = '';
-  document.getElementById('clockout-starting-balance').value = '';
-  document.getElementById('clockout-received').value = '0';
-  document.getElementById('clockout-expense').value = '0';
-  document.getElementById('clockout-balance').value = '';
+
+  const todayStr = getLocalDateString();
+  const dateEl = document.getElementById('clockout-date');
+  const empNameEl = document.getElementById('clockout-employee-name');
+  const siteEl = document.getElementById('clockout-site-name');
+  const vendorNameEl = document.getElementById('clockout-vendor-name');
+  const vendorContactEl = document.getElementById('clockout-vendor-contact');
+  const notesEl = document.getElementById('performance-notes');
+  const startBalEl = document.getElementById('clockout-starting-balance');
+  const receivedEl = document.getElementById('clockout-received');
+  const expenseEl = document.getElementById('clockout-expense');
+  const balanceEl = document.getElementById('clockout-balance');
+  const matRecvEl = document.getElementById('clockout-material-received');
+  const matConsEl = document.getElementById('clockout-material-consumed');
+  const matRemEl = document.getElementById('clockout-material-remaining');
+  const statusEl = document.getElementById('clockout-status');
+
+  if (dateEl) dateEl.value = todayStr;
+  if (empNameEl) empNameEl.value = selectedEmployee ? selectedEmployee.name : '';
+  updateClockOutMonthYearDisplay();
+
+  if (siteEl) siteEl.value = '';
+  if (vendorNameEl) vendorNameEl.value = '';
+  if (vendorContactEl) vendorContactEl.value = '';
+  if (notesEl) notesEl.value = '';
+  if (startBalEl) startBalEl.value = '';
+  if (receivedEl) receivedEl.value = '0';
+  if (expenseEl) expenseEl.value = '0';
+  if (balanceEl) balanceEl.value = '';
+  if (matRecvEl) matRecvEl.value = '';
+  if (matConsEl) matConsEl.value = '';
+  if (matRemEl) matRemEl.value = '';
+  if (statusEl) statusEl.value = 'Completed';
   resetClockOutPhoto();
-  
-  const notesElem = document.getElementById('performance-notes');
-  if (notesElem) notesElem.focus();
+
+  if (siteEl) siteEl.focus();
 
   if (selectedEmployee) {
-    const todayStr = getLocalDateString();
-    const currentMonthStr = getCurrentMonthString();
+    const currentMonthStr = todayStr.substring(0, 7);
     try {
       const records = await API.getWorkRecords(selectedEmployee.id, currentMonthStr);
-      const todayRecord = records ? records.find(r => r.date === todayStr) : null;
-      if (todayRecord) {
-         if (todayRecord.receivedAmount) {
-             document.getElementById('clockout-received').value = todayRecord.receivedAmount;
-         }
-         if (todayRecord.expenseAmount) {
-             document.getElementById('clockout-expense').value = todayRecord.expenseAmount;
-         }
+      if (Array.isArray(records) && records.length) {
+        if (typeof populateSiteAutocompleteSuggestions === 'function') {
+          populateSiteAutocompleteSuggestions(records);
+        }
+        const todayRecord = records.find(r => r.date === todayStr);
+        if (todayRecord) {
+          if (siteEl && todayRecord.siteName) siteEl.value = todayRecord.siteName;
+          if (vendorNameEl && todayRecord.vendorName) vendorNameEl.value = todayRecord.vendorName;
+          if (vendorContactEl && todayRecord.vendorContact) vendorContactEl.value = todayRecord.vendorContact;
+          if (notesEl && todayRecord.performedWork && todayRecord.performedWork !== 'Shift Completed') {
+            notesEl.value = todayRecord.performedWork;
+          }
+          if (receivedEl && todayRecord.receivedAmount) receivedEl.value = todayRecord.receivedAmount;
+          if (expenseEl && todayRecord.expenseAmount) expenseEl.value = todayRecord.expenseAmount;
+          if (matRecvEl && (todayRecord.materialReceived || todayRecord.materialIssuance)) {
+            matRecvEl.value = todayRecord.materialReceived || todayRecord.materialIssuance;
+          }
+          if (matConsEl && todayRecord.materialConsumed) matConsEl.value = todayRecord.materialConsumed;
+          if (matRemEl && (todayRecord.materialRemaining || todayRecord.materialBalance)) {
+            matRemEl.value = todayRecord.materialRemaining || todayRecord.materialBalance;
+          }
+          if (statusEl && (todayRecord.status || todayRecord.otherRemarks)) {
+            const stVal = todayRecord.status || todayRecord.otherRemarks;
+            const matchOpt = Array.from(statusEl.options).find(o => o.value.toLowerCase() === stVal.toLowerCase());
+            statusEl.value = matchOpt ? matchOpt.value : stVal;
+          }
+        }
       }
     } catch (err) {}
   }
-  
-  await updateAutoCalculatedBalance(getLocalDateString()).catch(() => {});
+
+  await updateAutoCalculatedBalance(dateEl?.value || todayStr).catch(() => {});
 }
 
 function closeClockOutModal() {
@@ -1272,15 +1401,23 @@ async function submitClockOutDetails(e) {
 
   isSubmittingClockOut = true;
 
+  const dateVal = document.getElementById('clockout-date')?.value || getLocalDateString();
+  const siteName = (document.getElementById('clockout-site-name')?.value || '').trim();
+  const vendorName = (document.getElementById('clockout-vendor-name')?.value || '').trim();
+  const vendorContact = (document.getElementById('clockout-vendor-contact')?.value || '').trim();
   let performanceNotes = (document.getElementById('performance-notes')?.value || '').trim();
   if (!performanceNotes) {
     performanceNotes = 'Shift Completed';
   }
   const receivedAmount = Number(document.getElementById('clockout-received')?.value) || 0;
   const expenseAmount = Number(document.getElementById('clockout-expense')?.value) || 0;
+  const materialReceived = (document.getElementById('clockout-material-received')?.value || '').trim();
+  const materialConsumed = (document.getElementById('clockout-material-consumed')?.value || '').trim();
+  const materialRemaining = (document.getElementById('clockout-material-remaining')?.value || '').trim();
+  const status = (document.getElementById('clockout-status')?.value || '').trim();
 
   const submitBtn = document.getElementById('btn-submit-clockout') || document.querySelector('#form-clockout-details button[type="submit"]');
-  const originalBtnText = submitBtn ? submitBtn.innerText : 'Submit Clock Out';
+  const originalBtnText = submitBtn ? submitBtn.innerText : 'Submit Clock Out & Save Sheet Entry';
   if (submitBtn) {
     submitBtn.disabled = true;
     submitBtn.innerText = 'Submitting Clock Out...';
@@ -1295,16 +1432,29 @@ async function submitClockOutDetails(e) {
       performanceNotes,
       receivedAmount,
       expenseAmount,
-      selectedClockOutPhotoBase64
+      selectedClockOutPhotoBase64,
+      {
+        date: dateVal,
+        siteName,
+        vendorName,
+        vendorContact,
+        workDescriptions: performanceNotes,
+        materialReceived,
+        materialConsumed,
+        materialRemaining,
+        status
+      }
     );
     if (res && res.success) {
-      showToast(`Clock out successful for ${selectedEmployee.name}`, 'success');
+      showToast(`Clock out & Team/Site Overview saved for ${selectedEmployee.name}`, 'success');
       closeClockOutModal();
       selectedEmployee.status = 'OUT';
       selectedEmployee.isCompletedToday = true;
       updateEmployeeStatusBadge('OUT', true);
       await loadEmployeesList(selectedEmployee.id);
       updateClockButtonsDisabledState(false);
+      // Keep Work & Payment view in sync immediately
+      loadEmployeeWorkRecords().catch(() => {});
     } else {
       showToast((res && res.error) || 'Clock out failed', 'error');
       updateClockButtonsDisabledState(false);
@@ -2298,10 +2448,8 @@ async function exportMonthlyAttendanceToCSV() {
 }
 
 // ==========================================================================
-// MONTHLY WORK & PAYMENT RECORDS
+// EMPLOYEE TAB NAVIGATION & TEAM/SITE OVERVIEW STATE
 // ==========================================================================
-let currentEmployeeWorkRecords = [];
-let currentAdminWorkRecords = [];
 
 function switchEmployeeTab(tabId) {
   document.querySelectorAll('.emp-tab-btn').forEach(btn => {
@@ -2346,140 +2494,515 @@ function switchEmployeeTab(tabId) {
   }
 }
 
-function renderWorkRecordRows(records, tbodySelector, allowDelete) {
+// ==========================================================================
+// TEAM / SITE OVERVIEW SHEET — WORK & PAYMENT RECORDS (EMPLOYEE + ADMIN)
+// ==========================================================================
+let currentEmployeeWorkRecords = [];
+let currentEmployeeWorkRecordsFiltered = [];
+let empWorkViewScope = 'MY'; // 'MY' | 'ALL'
+let currentAdminWorkRecords = [];
+let currentAdminWorkRecordsFiltered = [];
+
+const TSO_SHEET_HEADERS = [
+  'Sr. No',
+  'Date',
+  'Employee Name',
+  'Site Name',
+  'Vendor Name',
+  'Vendor Contact',
+  'Work Descriptions',
+  'Payment Received',
+  'Expenses',
+  'Remaining Payment',
+  'Material Received',
+  'Material Consumed',
+  'Material Remaining',
+  'Status'
+];
+
+function computeTenureDateRange(preset) {
+  const now = new Date();
+  const fmt = (d) => {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+  if (preset === 'ALL') return { from: '', to: '', month: '' };
+  if (preset === 'TODAY') {
+    const t = getLocalDateString();
+    return { from: t, to: t, month: t.substring(0, 7) };
+  }
+  if (preset === 'LAST_7_DAYS') {
+    const start = new Date(now);
+    start.setDate(start.getDate() - 6);
+    return { from: fmt(start), to: fmt(now), month: '' };
+  }
+  if (preset === 'THIS_MONTH') {
+    const start = new Date(now.getFullYear(), now.getMonth(), 1);
+    const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    return { from: fmt(start), to: fmt(end), month: fmt(start).substring(0, 7) };
+  }
+  if (preset === 'LAST_MONTH') {
+    const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const end = new Date(now.getFullYear(), now.getMonth(), 0);
+    return { from: fmt(start), to: fmt(end), month: fmt(start).substring(0, 7) };
+  }
+  if (preset === 'LAST_3_MONTHS') {
+    const start = new Date(now.getFullYear(), now.getMonth() - 2, 1);
+    const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    return { from: fmt(start), to: fmt(end), month: '' };
+  }
+  if (preset === 'THIS_YEAR') {
+    return { from: `${now.getFullYear()}-01-01`, to: `${now.getFullYear()}-12-31`, month: '' };
+  }
+  return null;
+}
+
+function getMonthDateBounds(monthStr) {
+  if (!monthStr || !/^\d{4}-\d{2}$/.test(monthStr)) return { from: '', to: '' };
+  const [yStr, mStr] = monthStr.split('-');
+  const y = parseInt(yStr, 10);
+  const m = parseInt(mStr, 10);
+  const lastDay = new Date(y, m, 0).getDate();
+  return {
+    from: `${yStr}-${mStr}-01`,
+    to: `${yStr}-${mStr}-${String(lastDay).padStart(2, '0')}`
+  };
+}
+
+function populateWorkSiteDropdown(selectId, records) {
+  const sel = document.getElementById(selectId);
+  if (!sel) return;
+  const prev = sel.value;
+  const uniqueSites = Array.from(new Set(
+    (records || [])
+      .map(r => String(r.siteName || '').trim())
+      .filter(s => s && s !== '-' && s !== '—')
+  )).sort((a, b) => a.localeCompare(b));
+  sel.innerHTML = '<option value="">All Sites</option>' +
+    uniqueSites.map(site => `<option value="${tsoEscapeHtml(site)}">${tsoEscapeHtml(site)}</option>`).join('');
+  if (prev && uniqueSites.includes(prev)) sel.value = prev;
+  if (typeof populateSiteAutocompleteSuggestions === 'function') {
+    populateSiteAutocompleteSuggestions(records || []);
+  }
+}
+
+function renderWorkRecordRows(records, tbodySelector, options = {}) {
+  const allowActions = typeof options === 'boolean' ? options : Boolean(options.allowActions);
+  const currentEmployeeId = typeof options === 'object' ? (options.currentEmployeeId || null) : (selectedEmployee ? selectedEmployee.id : null);
+
   const tbody = document.querySelector(`${tbodySelector} tbody`);
+  if (!tbody) return;
   tbody.innerHTML = '';
 
-  if (!records.length) {
-    const cols = allowDelete ? 11 : 10;
-    tbody.innerHTML = `<tr><td colspan="${cols}" class="table-empty">No entries for this month yet.</td></tr>`;
+  if (!records || !records.length) {
+    const cols = allowActions ? 15 : 14;
+    tbody.innerHTML = `<tr><td colspan="${cols}" class="table-empty">No entries found for the selected search / tenure filters.</td></tr>`;
     return;
   }
 
   records.forEach((rec, idx) => {
     const tr = document.createElement('tr');
-    
-    const amountAdded = rec.receivedAmount !== undefined ? rec.receivedAmount : (rec.paymentIssuance || 0);
-    const startingBalance = rec.carriedOverBalance || 0;
-    const totalBalance = startingBalance + amountAdded;
-    const expenses = rec.expenseAmount || 0;
-    const remainingBalance = rec.remainingBalance !== undefined ? rec.remainingBalance : (totalBalance - expenses);
 
-    const fmtStarting = startingBalance.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
-    const fmtAdded = amountAdded.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
-    const fmtExpenses = expenses.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
-    const fmtRemaining = remainingBalance.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    const received = Number(rec.paymentReceived ?? rec.receivedAmount ?? rec.paymentIssuance ?? 0) || 0;
+    const startingBalance = Number(rec.carriedOverBalance || 0) || 0;
+    const expenses = Number(rec.expenses ?? rec.expenseAmount ?? 0) || 0;
+    const remaining = rec.remainingPayment !== undefined
+      ? Number(rec.remainingPayment) || 0
+      : (rec.remainingBalance !== undefined ? Number(rec.remainingBalance) || 0 : (startingBalance + received - expenses));
+
+    const fmtReceived = received.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const fmtExpenses = expenses.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const fmtRemaining = remaining.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    const matReceived = rec.materialReceived || rec.materialIssuance || '';
+    const matConsumed = rec.materialConsumed || '';
+    const matRemaining = rec.materialRemaining || rec.materialBalance || '';
+    const statusVal = rec.status || rec.otherRemarks || '';
+    const workDesc = rec.workDescriptions || rec.performedWork || '';
 
     tr.innerHTML = `
       <td class="col-sn">${idx + 1}</td>
-      <td>${formatWorkDateDisplay(rec.date)}</td>
-      <td class="col-work">${rec.performedWork || '—'}</td>
-      <td class="starting-balance-cell">${fmtStarting}</td>
-      <td class="amount-added-cell">${fmtAdded}</td>
-      <td class="expense-cell">${fmtExpenses}</td>
-      <td class="balance-cell">${fmtRemaining}</td>
-      <td>${rec.materialIssuance || '—'}</td>
-      <td>${rec.materialBalance || '—'}</td>
-      <td>${formatRemarksBadge(rec.otherRemarks)}</td>
-      ${allowDelete ? '<td></td>' : ''}
+      <td style="white-space: nowrap;">${tsoEscapeHtml(formatWorkDateDisplay(rec.date))}</td>
+      <td style="font-weight: 600; color: #f8fafc; white-space: nowrap;">${tsoEscapeHtml(rec.employeeName || '—')}</td>
+      <td>${rec.siteName ? tsoEscapeHtml(rec.siteName) : '<span class="text-muted">—</span>'}</td>
+      <td>${rec.vendorName ? tsoEscapeHtml(rec.vendorName) : '<span class="text-muted">—</span>'}</td>
+      <td style="white-space: nowrap;">${rec.vendorContact ? tsoEscapeHtml(rec.vendorContact) : '<span class="text-muted">—</span>'}</td>
+      <td class="col-work">${workDesc ? tsoEscapeHtml(workDesc) : '<span class="text-muted">—</span>'}</td>
+      <td class="tso-num-cell amount-added-cell">${fmtReceived}</td>
+      <td class="tso-num-cell expense-cell">${fmtExpenses}</td>
+      <td class="tso-num-cell balance-cell">${fmtRemaining}</td>
+      <td>${matReceived ? tsoEscapeHtml(matReceived) : '<span class="text-muted">—</span>'}</td>
+      <td>${matConsumed ? tsoEscapeHtml(matConsumed) : '<span class="text-muted">—</span>'}</td>
+      <td>${matRemaining ? tsoEscapeHtml(matRemaining) : '<span class="text-muted">—</span>'}</td>
+      <td style="text-align: center;">${formatRemarksBadge(statusVal)}</td>
+      ${allowActions ? '<td style="white-space: nowrap;"></td>' : ''}
     `;
-    if (allowDelete) {
-      const delBtn = document.createElement('button');
-      delBtn.type = 'button';
-      delBtn.className = 'btn-delete-work';
-      delBtn.textContent = 'Delete';
-      delBtn.addEventListener('click', () => handleDeleteWorkRecord(rec.id));
-      tr.lastElementChild.appendChild(delBtn);
+
+    if (allowActions) {
+      const canModify = !currentEmployeeId || rec.employeeId === currentEmployeeId;
+      if (canModify) {
+        const wrap = document.createElement('div');
+        wrap.className = 'tso-action-btns';
+
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'btn-edit-work';
+        editBtn.textContent = 'Edit';
+        editBtn.addEventListener('click', () => startEditWorkRecord(rec));
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn-delete-work';
+        delBtn.textContent = 'Delete';
+        delBtn.addEventListener('click', () => handleDeleteWorkRecord(rec.id));
+
+        wrap.appendChild(editBtn);
+        wrap.appendChild(delBtn);
+        tr.lastElementChild.appendChild(wrap);
+      } else {
+        tr.lastElementChild.innerHTML = '<span class="text-muted" style="font-size:0.72rem;">View only</span>';
+      }
     }
+
     tbody.appendChild(tr);
   });
 }
+
+function computeWorkRecordsTotals(records) {
+  let totalReceived = 0;
+  let totalExpenses = 0;
+  const lastRemainingByKey = new Map();
+
+  (records || []).forEach(r => {
+    const recv = Number(r.paymentReceived ?? r.receivedAmount ?? r.paymentIssuance ?? 0) || 0;
+    const exp = Number(r.expenses ?? r.expenseAmount ?? 0) || 0;
+    const rem = r.remainingPayment !== undefined
+      ? (Number(r.remainingPayment) || 0)
+      : (r.remainingBalance !== undefined ? (Number(r.remainingBalance) || 0) : (recv - exp));
+    totalReceived += recv;
+    totalExpenses += exp;
+    const key = `${r.employeeId || r.employeeName || 'emp'}__${r.month || String(r.date || '').substring(0, 7)}`;
+    lastRemainingByKey.set(key, rem);
+  });
+
+  // Net Remaining: if single employee & single month, use exact carry-over ending balance; otherwise sum(received - expenses)
+  let netRemaining = totalReceived - totalExpenses;
+  if (lastRemainingByKey.size === 1) {
+    netRemaining = Array.from(lastRemainingByKey.values())[0];
+  }
+
+  return {
+    count: (records || []).length,
+    totalReceived: Math.round(totalReceived * 100) / 100,
+    totalExpenses: Math.round(totalExpenses * 100) / 100,
+    netRemaining: Math.round(netRemaining * 100) / 100
+  };
+}
+
+function updateEmpWorkHeaderMeta(filteredRecords) {
+  const projectSiteInput = document.getElementById('emp-work-project-site');
+  const monthMetaEl = document.getElementById('emp-work-meta-month');
+  const yearMetaEl = document.getElementById('emp-work-meta-year');
+  const empNameEl = document.getElementById('emp-work-name');
+
+  const monthVal = document.getElementById('emp-work-month')?.value || '';
+  const fromDate = document.getElementById('emp-work-date-from')?.value || '';
+  const toDate = document.getElementById('emp-work-date-to')?.value || '';
+  const siteSelect = (document.getElementById('emp-work-site-select')?.value || '').trim();
+  const siteSearch = (document.getElementById('emp-work-search-site')?.value || '').trim();
+  const nameSearch = (document.getElementById('emp-work-search-name')?.value || '').trim();
+
+  if (monthVal) {
+    const info = formatMonthYearLabel(monthVal);
+    if (monthMetaEl) monthMetaEl.value = info.monthName;
+    if (yearMetaEl) yearMetaEl.value = info.year;
+  } else if (fromDate || toDate) {
+    const startInfo = fromDate ? formatMonthYearLabel(fromDate) : { monthName: '', year: '' };
+    const endInfo = toDate ? formatMonthYearLabel(toDate) : { monthName: '', year: '' };
+    if (monthMetaEl) {
+      monthMetaEl.value = (fromDate && toDate)
+        ? `${formatWorkDateDisplay(fromDate)} to ${formatWorkDateDisplay(toDate)}`
+        : (startInfo.monthName || endInfo.monthName || 'Custom');
+    }
+    if (yearMetaEl) {
+      yearMetaEl.value = (startInfo.year && endInfo.year && startInfo.year !== endInfo.year)
+        ? `${startInfo.year}-${endInfo.year}`
+        : (startInfo.year || endInfo.year || String(new Date().getFullYear()));
+    }
+  } else {
+    if (monthMetaEl) monthMetaEl.value = 'All Time';
+    if (yearMetaEl) yearMetaEl.value = 'All';
+  }
+
+  if (empNameEl) {
+    if (empWorkViewScope === 'MY' && !nameSearch) {
+      empNameEl.value = selectedEmployee ? selectedEmployee.name : '';
+    } else if (nameSearch) {
+      const uniqueNames = Array.from(new Set((filteredRecords || []).map(r => r.employeeName).filter(Boolean)));
+      empNameEl.value = uniqueNames.length === 1 ? uniqueNames[0] : `Filtered: ${nameSearch}`;
+    } else {
+      const uniqueNames = Array.from(new Set((filteredRecords || []).map(r => r.employeeName).filter(Boolean)));
+      empNameEl.value = uniqueNames.length === 1 ? uniqueNames[0] : 'All Team';
+    }
+  }
+
+  if (projectSiteInput && !projectSiteInput.dataset.userEdited) {
+    if (siteSelect) projectSiteInput.value = siteSelect;
+    else if (siteSearch) projectSiteInput.value = siteSearch;
+    else {
+      const uniqueSites = Array.from(new Set((filteredRecords || []).map(r => String(r.siteName || '').trim()).filter(Boolean)));
+      projectSiteInput.value = uniqueSites.length === 1 ? uniqueSites[0] : '';
+    }
+  }
+}
+
+function applyEmpWorkLocalFilters() {
+  const nameQuery = (document.getElementById('emp-work-search-name')?.value || '').trim().toLowerCase();
+  const siteSelect = (document.getElementById('emp-work-site-select')?.value || '').trim().toLowerCase();
+  const siteSearch = (document.getElementById('emp-work-search-site')?.value || '').trim().toLowerCase();
+  const fromDate = document.getElementById('emp-work-date-from')?.value || '';
+  const toDate = document.getElementById('emp-work-date-to')?.value || '';
+
+  let filtered = (currentEmployeeWorkRecords || []).slice();
+
+  // If scope is MY and no cross-team Name search is active, scope strictly to selectedEmployee
+  if (empWorkViewScope === 'MY' && !nameQuery && selectedEmployee) {
+    filtered = filtered.filter(r => r.employeeId === selectedEmployee.id);
+  }
+  if (nameQuery) {
+    filtered = filtered.filter(r =>
+      String(r.employeeName || '').toLowerCase().includes(nameQuery) ||
+      String(r.vendorName || '').toLowerCase().includes(nameQuery)
+    );
+  }
+  if (siteSelect) {
+    filtered = filtered.filter(r => String(r.siteName || '').trim().toLowerCase() === siteSelect);
+  }
+  if (siteSearch) {
+    filtered = filtered.filter(r => String(r.siteName || '').toLowerCase().includes(siteSearch));
+  }
+  if (fromDate) {
+    filtered = filtered.filter(r => String(r.date || '') >= fromDate);
+  }
+  if (toDate) {
+    filtered = filtered.filter(r => String(r.date || '') <= toDate);
+  }
+
+  currentEmployeeWorkRecordsFiltered = filtered;
+
+  renderWorkRecordRows(filtered, '#emp-work-table', {
+    allowActions: true,
+    currentEmployeeId: selectedEmployee ? selectedEmployee.id : null
+  });
+
+  const totals = computeWorkRecordsTotals(filtered);
+  const elCount = document.getElementById('emp-work-sum-count');
+  const elRecv = document.getElementById('emp-work-sum-received');
+  const elExp = document.getElementById('emp-work-sum-expenses');
+  const elRem = document.getElementById('emp-work-sum-remaining');
+  const pill = document.getElementById('emp-work-results-summary');
+
+  if (elCount) elCount.textContent = totals.count;
+  if (elRecv) elRecv.textContent = `PKR ${totals.totalReceived.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  if (elExp) elExp.textContent = `PKR ${totals.totalExpenses.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  if (elRem) elRem.textContent = `PKR ${totals.netRemaining.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  if (pill) {
+    const scopeLabel = (empWorkViewScope === 'ALL' || nameQuery) ? 'Team Overview' : 'My Records';
+    pill.textContent = `${scopeLabel} • ${totals.count} entr${totals.count === 1 ? 'y' : 'ies'}`;
+  }
+
+  updateEmpWorkHeaderMeta(filtered);
+}
+
+let empWorkInitDone = false;
 
 async function loadEmployeeWorkRecords() {
   if (!selectedEmployee) return;
 
   const monthInput = document.getElementById('emp-work-month');
-  if (!monthInput.value) monthInput.value = getCurrentMonthString();
+  const fromInput = document.getElementById('emp-work-date-from');
+  const toInput = document.getElementById('emp-work-date-to');
+  const presetEl = document.getElementById('emp-work-tenure-preset');
 
-  const month = monthInput.value;
-  document.getElementById('emp-work-name').value = selectedEmployee.name;
+  if (!empWorkInitDone) {
+    empWorkInitDone = true;
+    const defRange = computeTenureDateRange('THIS_MONTH');
+    if (presetEl) presetEl.value = 'THIS_MONTH';
+    if (monthInput) monthInput.value = defRange.month;
+    if (fromInput) fromInput.value = defRange.from;
+    if (toInput) toInput.value = defRange.to;
+  }
+
+  const formEmpName = document.getElementById('work-entry-emp-name');
+  if (formEmpName) formEmpName.value = selectedEmployee.name;
+
+  const nameQuery = (document.getElementById('emp-work-search-name')?.value || '').trim();
+  const fetchEmployeeId = (empWorkViewScope === 'ALL' || nameQuery) ? null : selectedEmployee.id;
+  const monthVal = monthInput?.value || '';
+  const fromVal = fromInput?.value || '';
+  const toVal = toInput?.value || '';
+
+  // Pass month filter to API only when monthVal matches the exact range (faster query), otherwise fetch date range
+  const useMonthParam = monthVal && !fromVal && !toVal
+    ? monthVal
+    : (monthVal && fromVal.startsWith(monthVal) && toVal.startsWith(monthVal) ? monthVal : null);
 
   try {
-    const profile = await API.getWorkProfile(selectedEmployee.id, month);
-    document.getElementById('emp-work-father').value = profile.fatherName || '';
-
-    currentEmployeeWorkRecords = await API.getWorkRecords(selectedEmployee.id, month);
-    if (!Array.isArray(currentEmployeeWorkRecords)) currentEmployeeWorkRecords = [];
-    renderWorkRecordRows(currentEmployeeWorkRecords, '#emp-work-table', true);
+    const records = await API.getWorkRecords(fetchEmployeeId, useMonthParam, {
+      startDate: useMonthParam ? null : (fromVal || null),
+      endDate: useMonthParam ? null : (toVal || null)
+    });
+    currentEmployeeWorkRecords = Array.isArray(records) ? records : [];
+    populateWorkSiteDropdown('emp-work-site-select', currentEmployeeWorkRecords);
+    applyEmpWorkLocalFilters();
 
     const dateInput = document.getElementById('work-entry-date');
-    if (!dateInput.value) dateInput.value = getLocalDateString();
-    
-    // Auto calculate balance fields in both clock-out and work entry forms
-    await updateAutoCalculatedBalance(getLocalDateString());
-    await updateWorkEntryBalance();
+    if (dateInput && !dateInput.value) dateInput.value = getLocalDateString();
+
+    await updateAutoCalculatedBalance(getLocalDateString()).catch(() => {});
+    await updateWorkEntryBalance().catch(() => {});
   } catch (err) {
     showToast('Failed to load work records', 'error');
   }
 }
 
+function updateWorkEntryMaterialRemaining() {
+  const recvEl = document.getElementById('work-entry-material');
+  const consEl = document.getElementById('work-entry-mat-consumed');
+  const remEl = document.getElementById('work-entry-mat-balance');
+  if (!recvEl || !consEl || !remEl) return;
+  const suggestion = computeMaterialRemainingSuggestion(recvEl.value, consEl.value);
+  if (suggestion !== null) {
+    remEl.value = suggestion;
+  }
+}
+
+function startEditWorkRecord(rec) {
+  if (!rec) return;
+  const editIdEl = document.getElementById('work-entry-edit-id');
+  const headingEl = document.getElementById('work-entry-form-heading');
+  const submitBtn = document.getElementById('btn-submit-work-entry');
+  const cancelBtn = document.getElementById('btn-cancel-work-edit');
+
+  if (editIdEl) editIdEl.value = rec.id;
+  if (headingEl) headingEl.textContent = `✏️ Edit Entry (${formatWorkDateDisplay(rec.date)})`;
+  if (submitBtn) submitBtn.textContent = 'Update Entry';
+  if (cancelBtn) cancelBtn.classList.remove('hidden');
+
+  const setVal = (id, v) => {
+    const el = document.getElementById(id);
+    if (el) el.value = v ?? '';
+  };
+
+  setVal('work-entry-date', rec.date || getLocalDateString());
+  setVal('work-entry-emp-name', rec.employeeName || (selectedEmployee ? selectedEmployee.name : ''));
+  setVal('work-entry-site', rec.siteName || '');
+  setVal('work-entry-vendor-name', rec.vendorName || '');
+  setVal('work-entry-vendor-contact', rec.vendorContact || '');
+  setVal('work-entry-work', rec.workDescriptions || rec.performedWork || '');
+  setVal('work-entry-payment', rec.paymentReceived ?? rec.receivedAmount ?? 0);
+  setVal('work-entry-expense', rec.expenses ?? rec.expenseAmount ?? 0);
+  setVal('work-entry-material', rec.materialReceived || rec.materialIssuance || '');
+  setVal('work-entry-mat-consumed', rec.materialConsumed || '');
+  setVal('work-entry-mat-balance', rec.materialRemaining || rec.materialBalance || '');
+
+  const statusEl = document.getElementById('work-entry-remarks');
+  if (statusEl) {
+    const st = rec.status || rec.otherRemarks || '';
+    const matchOpt = Array.from(statusEl.options).find(o => o.value.toLowerCase() === st.toLowerCase());
+    statusEl.value = matchOpt ? matchOpt.value : '';
+  }
+
+  updateWorkEntryBalance().catch(() => {});
+  document.getElementById('form-add-work-entry')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function resetWorkEntryForm() {
+  const editIdEl = document.getElementById('work-entry-edit-id');
+  const headingEl = document.getElementById('work-entry-form-heading');
+  const submitBtn = document.getElementById('btn-submit-work-entry');
+  const cancelBtn = document.getElementById('btn-cancel-work-edit');
+
+  if (editIdEl) editIdEl.value = '';
+  if (headingEl) headingEl.textContent = '➕ Add Daily Team / Site Entry';
+  if (submitBtn) submitBtn.textContent = 'Add Entry';
+  if (cancelBtn) cancelBtn.classList.add('hidden');
+
+  [
+    'work-entry-site',
+    'work-entry-vendor-name',
+    'work-entry-vendor-contact',
+    'work-entry-work',
+    'work-entry-payment',
+    'work-entry-expense',
+    'work-entry-starting-balance',
+    'work-entry-remaining-balance',
+    'work-entry-material',
+    'work-entry-mat-consumed',
+    'work-entry-mat-balance',
+    'work-entry-remarks'
+  ].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+
+  const dateEl = document.getElementById('work-entry-date');
+  if (dateEl) dateEl.value = getLocalDateString();
+  updateWorkEntryBalance().catch(() => {});
+}
+
 async function handleSaveWorkProfile() {
-  if (!selectedEmployee) return;
-  const month = document.getElementById('emp-work-month').value;
-  const fatherName = document.getElementById('emp-work-father').value;
-  if (!month) {
-    showToast('Please select a month', 'error');
-    return;
-  }
-  try {
-    const res = await API.saveWorkProfile(selectedEmployee.id, month, fatherName);
-    if (res.success) showToast('Header saved', 'success');
-    else showToast(res.error || 'Failed to save', 'error');
-  } catch (err) {
-    showToast('Connection error', 'error');
-  }
+  // Retained for backward compatibility
+  showToast('Sheet header ready', 'info');
 }
 
 async function handleAddWorkEntry(e) {
   e.preventDefault();
   if (!selectedEmployee) return;
 
-  const month = document.getElementById('emp-work-month').value;
-  const date = document.getElementById('work-entry-date').value;
-  const performedWork = document.getElementById('work-entry-work').value.trim();
+  const editId = (document.getElementById('work-entry-edit-id')?.value || '').trim();
+  const date = document.getElementById('work-entry-date')?.value || '';
+  const month = date ? date.substring(0, 7) : (document.getElementById('emp-work-month')?.value || getCurrentMonthString());
+  const performedWork = (document.getElementById('work-entry-work')?.value || '').trim();
 
-  if (!month || !date || !performedWork) {
-    showToast('Month, date, and work description are required', 'error');
+  if (!date || !performedWork) {
+    showToast('Date and Work Descriptions are required', 'error');
     return;
   }
 
   const payload = {
     employeeId: selectedEmployee.id,
+    employeeName: selectedEmployee.name,
     month,
     date,
+    siteName: (document.getElementById('work-entry-site')?.value || '').trim(),
+    vendorName: (document.getElementById('work-entry-vendor-name')?.value || '').trim(),
+    vendorContact: (document.getElementById('work-entry-vendor-contact')?.value || '').trim(),
     performedWork,
-    receivedAmount: document.getElementById('work-entry-payment').value,
-    expenseAmount: document.getElementById('work-entry-expense').value,
-    materialIssuance: document.getElementById('work-entry-material').value,
-    materialBalance: document.getElementById('work-entry-mat-balance').value,
-    otherRemarks: document.getElementById('work-entry-remarks').value
+    workDescriptions: performedWork,
+    receivedAmount: Number(document.getElementById('work-entry-payment')?.value) || 0,
+    expenseAmount: Number(document.getElementById('work-entry-expense')?.value) || 0,
+    materialIssuance: (document.getElementById('work-entry-material')?.value || '').trim(),
+    materialReceived: (document.getElementById('work-entry-material')?.value || '').trim(),
+    materialConsumed: (document.getElementById('work-entry-mat-consumed')?.value || '').trim(),
+    materialBalance: (document.getElementById('work-entry-mat-balance')?.value || '').trim(),
+    materialRemaining: (document.getElementById('work-entry-mat-balance')?.value || '').trim(),
+    otherRemarks: (document.getElementById('work-entry-remarks')?.value || '').trim(),
+    status: (document.getElementById('work-entry-remarks')?.value || '').trim()
   };
 
   try {
-    const res = await API.addWorkRecord(payload);
-    if (res.success || res.record) {
-      showToast('Entry added', 'success');
-      document.getElementById('work-entry-work').value = '';
-      document.getElementById('work-entry-payment').value = '';
-      document.getElementById('work-entry-expense').value = '';
-      document.getElementById('work-entry-starting-balance').value = '';
-      document.getElementById('work-entry-remaining-balance').value = '';
-      document.getElementById('work-entry-material').value = '';
-      document.getElementById('work-entry-mat-balance').value = '';
-      document.getElementById('work-entry-remarks').value = '';
+    const res = editId
+      ? await API.updateWorkRecord(editId, payload)
+      : await API.addWorkRecord(payload);
+    if (res && (res.success || res.record)) {
+      showToast(editId ? 'Entry updated successfully' : 'Entry added to Team/Site Overview', 'success');
+      resetWorkEntryForm();
       await loadEmployeeWorkRecords();
     } else {
-      showToast(res.error || 'Failed to add entry', 'error');
+      showToast((res && res.error) || 'Failed to save entry', 'error');
     }
   } catch (err) {
     showToast('Connection error', 'error');
@@ -2502,143 +3025,512 @@ async function handleDeleteWorkRecord(id) {
   }
 }
 
+let adminWorkInitDone = false;
+
+function applyAdminWorkLocalFilters() {
+  const empId = document.getElementById('admin-work-employee')?.value || '';
+  const nameQuery = (document.getElementById('admin-work-search-name')?.value || '').trim().toLowerCase();
+  const siteSelect = (document.getElementById('admin-work-site-select')?.value || '').trim().toLowerCase();
+  const siteSearch = (document.getElementById('admin-work-search-site')?.value || '').trim().toLowerCase();
+  const fromDate = document.getElementById('admin-work-date-from')?.value || '';
+  const toDate = document.getElementById('admin-work-date-to')?.value || '';
+
+  let filtered = (currentAdminWorkRecords || []).slice();
+
+  if (empId) {
+    filtered = filtered.filter(r => r.employeeId === empId);
+  }
+  if (nameQuery) {
+    filtered = filtered.filter(r =>
+      String(r.employeeName || '').toLowerCase().includes(nameQuery) ||
+      String(r.vendorName || '').toLowerCase().includes(nameQuery)
+    );
+  }
+  if (siteSelect) {
+    filtered = filtered.filter(r => String(r.siteName || '').trim().toLowerCase() === siteSelect);
+  }
+  if (siteSearch) {
+    filtered = filtered.filter(r => String(r.siteName || '').toLowerCase().includes(siteSearch));
+  }
+  if (fromDate) {
+    filtered = filtered.filter(r => String(r.date || '') >= fromDate);
+  }
+  if (toDate) {
+    filtered = filtered.filter(r => String(r.date || '') <= toDate);
+  }
+
+  currentAdminWorkRecordsFiltered = filtered;
+  renderWorkRecordRows(filtered, '#admin-work-table', { allowActions: false });
+
+  const totals = computeWorkRecordsTotals(filtered);
+  const empSelect = document.getElementById('admin-work-employee');
+  const selectedEmpText = empId && empSelect ? (empSelect.options[empSelect.selectedIndex]?.text || 'Selected') : 'All Employees';
+  const uniqueSites = Array.from(new Set(filtered.map(r => String(r.siteName || '').trim()).filter(Boolean)));
+  const siteLabel = document.getElementById('admin-work-site-select')?.value
+    || document.getElementById('admin-work-search-site')?.value?.trim()
+    || (uniqueSites.length === 1 ? uniqueSites[0] : 'All Sites');
+
+  const summaryBar = document.getElementById('admin-work-summary');
+  if (summaryBar) summaryBar.classList.remove('hidden');
+  const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+  setTxt('admin-work-summary-name', nameQuery && !empId ? `Search: ${nameQuery}` : selectedEmpText);
+  setTxt('admin-work-summary-site', siteLabel || 'All Sites');
+  setTxt('admin-work-summary-count', totals.count);
+  setTxt('admin-work-summary-payment', `PKR ${totals.totalReceived.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+  setTxt('admin-work-summary-expenses', `PKR ${totals.totalExpenses.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+  setTxt('admin-work-summary-remaining', `PKR ${totals.netRemaining.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+}
+
 async function loadAdminWorkRecords() {
   const monthInput = document.getElementById('admin-work-month');
+  const fromInput = document.getElementById('admin-work-date-from');
+  const toInput = document.getElementById('admin-work-date-to');
+  const presetEl = document.getElementById('admin-work-tenure-preset');
   const empSelect = document.getElementById('admin-work-employee');
 
-  if (!monthInput.value) monthInput.value = getCurrentMonthString();
+  if (!adminWorkInitDone) {
+    adminWorkInitDone = true;
+    const defRange = computeTenureDateRange('THIS_MONTH');
+    if (presetEl) presetEl.value = 'THIS_MONTH';
+    if (monthInput) monthInput.value = defRange.month;
+    if (fromInput) fromInput.value = defRange.from;
+    if (toInput) toInput.value = defRange.to;
+  }
 
   try {
-    const employees = await API.getEmployees();
-    const currentVal = empSelect.value;
-    empSelect.innerHTML = '<option value="">Select employee...</option>';
-    employees.forEach(emp => {
-      const opt = document.createElement('option');
-      opt.value = emp.id;
-      opt.textContent = emp.name;
-      empSelect.appendChild(opt);
-    });
-    if (currentVal) empSelect.value = currentVal;
+    const monthVal = monthInput?.value || '';
+    const fromVal = fromInput?.value || '';
+    const toVal = toInput?.value || '';
+    const useMonthParam = monthVal && !fromVal && !toVal
+      ? monthVal
+      : (monthVal && fromVal.startsWith(monthVal) && toVal.startsWith(monthVal) ? monthVal : null);
 
-    const employeeId = empSelect.value;
-    const month = monthInput.value;
+    const [employees, records] = await Promise.all([
+      API.getEmployees().catch(() => []),
+      API.getWorkRecords(null, useMonthParam, {
+        startDate: useMonthParam ? null : (fromVal || null),
+        endDate: useMonthParam ? null : (toVal || null)
+      })
+    ]);
 
-    if (!employeeId) {
-      document.getElementById('admin-work-summary').classList.add('hidden');
-      document.querySelector('#admin-work-table tbody').innerHTML =
-        '<tr><td colspan="9" class="table-empty">Select an employee and month to view records.</td></tr>';
-      return;
+    currentAdminWorkRecords = Array.isArray(records) ? records : [];
+
+    if (empSelect) {
+      const currentVal = empSelect.value;
+      const empMap = new Map();
+      (employees || []).forEach(emp => {
+        if (emp && emp.id && emp.name) empMap.set(emp.id, emp.name);
+      });
+      currentAdminWorkRecords.forEach(r => {
+        if (r.employeeId && r.employeeName && !empMap.has(r.employeeId)) {
+          empMap.set(r.employeeId, r.employeeName);
+        }
+      });
+      const sorted = Array.from(empMap.entries()).sort((a, b) => a[1].localeCompare(b[1]));
+      empSelect.innerHTML = '<option value="">All Employees</option>' +
+        sorted.map(([id, name]) => `<option value="${tsoEscapeHtml(id)}">${tsoEscapeHtml(name)}</option>`).join('');
+      if (currentVal && empMap.has(currentVal)) empSelect.value = currentVal;
     }
 
-    const employee = employees.find(e => e.id === employeeId);
-    const profile = await API.getWorkProfile(employeeId, month);
-    currentAdminWorkRecords = await API.getWorkRecords(employeeId, month);
-    if (!Array.isArray(currentAdminWorkRecords)) currentAdminWorkRecords = [];
-
-    const totalReceived = currentAdminWorkRecords.reduce((sum, r) => sum + (r.receivedAmount !== undefined ? r.receivedAmount : (r.paymentIssuance || 0)), 0);
-
-    document.getElementById('admin-work-summary').classList.remove('hidden');
-    document.getElementById('admin-work-summary-name').textContent = employee ? employee.name : '—';
-    document.getElementById('admin-work-summary-father').textContent = profile.fatherName || '—';
-    document.getElementById('admin-work-summary-count').textContent = currentAdminWorkRecords.length;
-    document.getElementById('admin-work-summary-payment').textContent = totalReceived.toLocaleString();
-
-    renderWorkRecordRows(currentAdminWorkRecords, '#admin-work-table', false);
+    populateWorkSiteDropdown('admin-work-site-select', currentAdminWorkRecords);
+    applyAdminWorkLocalFilters();
   } catch (err) {
     showToast('Failed to load work records', 'error');
   }
 }
 
-function exportWorkRecordsToCSV() {
-  if (!currentAdminWorkRecords.length) {
-    showToast('No records to export', 'warning');
+function buildTeamSiteOverviewExportMeta(source) {
+  const isEmp = source === 'employee';
+  const records = isEmp ? currentEmployeeWorkRecordsFiltered : currentAdminWorkRecordsFiltered;
+
+  const monthVal = document.getElementById(isEmp ? 'emp-work-month' : 'admin-work-month')?.value || '';
+  const fromDate = document.getElementById(isEmp ? 'emp-work-date-from' : 'admin-work-date-from')?.value || '';
+  const toDate = document.getElementById(isEmp ? 'emp-work-date-to' : 'admin-work-date-to')?.value || '';
+  const siteSelect = (document.getElementById(isEmp ? 'emp-work-site-select' : 'admin-work-site-select')?.value || '').trim();
+  const siteSearch = (document.getElementById(isEmp ? 'emp-work-search-site' : 'admin-work-search-site')?.value || '').trim();
+  const customProjectSite = isEmp ? (document.getElementById('emp-work-project-site')?.value || '').trim() : '';
+
+  const uniqueSites = Array.from(new Set((records || []).map(r => String(r.siteName || '').trim()).filter(Boolean)));
+  const projectSite = customProjectSite || siteSelect || siteSearch || (uniqueSites.length === 1 ? uniqueSites[0] : 'All Sites');
+
+  let monthLabel = 'All Time';
+  let yearLabel = String(new Date().getFullYear());
+  let periodSlug = 'AllTime';
+
+  if (monthVal) {
+    const info = formatMonthYearLabel(monthVal);
+    monthLabel = info.monthName || monthVal;
+    yearLabel = info.year || yearLabel;
+    periodSlug = monthVal;
+  } else if (fromDate || toDate) {
+    const sInfo = fromDate ? formatMonthYearLabel(fromDate) : { monthName: '', year: '' };
+    const eInfo = toDate ? formatMonthYearLabel(toDate) : { monthName: '', year: '' };
+    if (fromDate && toDate) {
+      monthLabel = `${formatWorkDateDisplay(fromDate)} to ${formatWorkDateDisplay(toDate)}`;
+      yearLabel = (sInfo.year && eInfo.year && sInfo.year !== eInfo.year) ? `${sInfo.year}-${eInfo.year}` : (sInfo.year || eInfo.year || yearLabel);
+      periodSlug = `${fromDate}_to_${toDate}`;
+    } else {
+      monthLabel = fromDate ? `From ${formatWorkDateDisplay(fromDate)}` : `Until ${formatWorkDateDisplay(toDate)}`;
+      yearLabel = sInfo.year || eInfo.year || yearLabel;
+      periodSlug = fromDate || toDate;
+    }
+  } else {
+    yearLabel = 'All';
+  }
+
+  let employeeName = 'All Employees';
+  if (isEmp) {
+    const nameSearch = (document.getElementById('emp-work-search-name')?.value || '').trim();
+    if (empWorkViewScope === 'MY' && !nameSearch && selectedEmployee) {
+      employeeName = selectedEmployee.name;
+    } else {
+      const uniqueEmps = Array.from(new Set((records || []).map(r => String(r.employeeName || '').trim()).filter(Boolean)));
+      employeeName = uniqueEmps.length === 1 ? uniqueEmps[0] : (nameSearch ? nameSearch : 'All Employees');
+    }
+  } else {
+    const empSelect = document.getElementById('admin-work-employee');
+    const empId = empSelect?.value || '';
+    const nameSearch = (document.getElementById('admin-work-search-name')?.value || '').trim();
+    if (empId && empSelect) {
+      employeeName = empSelect.options[empSelect.selectedIndex]?.text || 'Employee';
+    } else {
+      const uniqueEmps = Array.from(new Set((records || []).map(r => String(r.employeeName || '').trim()).filter(Boolean)));
+      employeeName = uniqueEmps.length === 1 ? uniqueEmps[0] : (nameSearch ? nameSearch : 'All Employees');
+    }
+  }
+
+  const safeSlug = `${employeeName}_${projectSite}_${periodSlug}`
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '');
+
+  return {
+    records: records || [],
+    projectSite,
+    monthLabel,
+    yearLabel,
+    employeeName,
+    fileSlug: safeSlug || 'Sheet'
+  };
+}
+
+function getTeamSiteOverviewRowValues(rec, srNo) {
+  const received = Number(rec.paymentReceived ?? rec.receivedAmount ?? rec.paymentIssuance ?? 0) || 0;
+  const startingBalance = Number(rec.carriedOverBalance || 0) || 0;
+  const expenses = Number(rec.expenses ?? rec.expenseAmount ?? 0) || 0;
+  const remaining = rec.remainingPayment !== undefined
+    ? Number(rec.remainingPayment) || 0
+    : (rec.remainingBalance !== undefined ? Number(rec.remainingBalance) || 0 : (startingBalance + received - expenses));
+
+  return {
+    srNo,
+    date: formatWorkDateDisplay(rec.date),
+    employeeName: rec.employeeName || '',
+    siteName: rec.siteName || '',
+    vendorName: rec.vendorName || '',
+    vendorContact: rec.vendorContact || '',
+    workDescriptions: rec.workDescriptions || rec.performedWork || '',
+    paymentReceived: Math.round(received * 100) / 100,
+    expenses: Math.round(expenses * 100) / 100,
+    remainingPayment: Math.round(remaining * 100) / 100,
+    materialReceived: rec.materialReceived || rec.materialIssuance || '',
+    materialConsumed: rec.materialConsumed || '',
+    materialRemaining: rec.materialRemaining || rec.materialBalance || '',
+    status: rec.status || rec.otherRemarks || ''
+  };
+}
+
+function exportTeamSiteOverviewCSV(source = 'admin') {
+  const meta = buildTeamSiteOverviewExportMeta(source);
+  const records = meta.records;
+  if (!records.length) {
+    showToast('No records found to export', 'warning');
     return;
   }
-  const employeeName = document.getElementById('admin-work-summary-name').textContent;
-  const month = document.getElementById('admin-work-month').value;
-  const headers = ['S.No', 'Date', 'Performed Work', 'Received Amount', 'Expense Amount', 'Remaining Balance', 'Material Issuance', 'Material Balance', 'Other Remarks'];
-  const rows = [headers.join(',')];
-  currentAdminWorkRecords.forEach((rec, idx) => {
-    const newReceived = rec.receivedAmount !== undefined ? rec.receivedAmount : (rec.paymentIssuance || 0);
-    const carriedOver = rec.carriedOverBalance || 0;
-    const totalReceived = rec.totalReceived !== undefined ? rec.totalReceived : (newReceived + carriedOver);
-    const expense = rec.expenseAmount || 0;
-    const balance = rec.remainingBalance !== undefined ? rec.remainingBalance : (totalReceived - expense);
-    
-    rows.push([
-      idx + 1,
-      formatWorkDateDisplay(rec.date),
-      `"${(rec.performedWork || '').replace(/"/g, '""')}"`,
-      newReceived,
-      expense,
-      balance,
-      `"${(rec.materialIssuance || '').replace(/"/g, '""')}"`,
-      `"${(rec.materialBalance || '').replace(/"/g, '""')}"`,
-      `"${(rec.otherRemarks || '').replace(/"/g, '""')}"`
-    ].join(','));
-  });
+
+  const escCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const rows = [];
+  // Exact CSV structure matching the official TEAM/SITE OVERVIEW SHEET template
+  rows.push(['TEAM/SITE OVERVIEW SHEET', '', '', '', '', '', '', '', '', '', '', '', '', ''].map(escCsv).join(','));
+  rows.push(['', 'Project / Site:', meta.projectSite, '', 'Month:', meta.monthLabel, '', 'Year:', meta.yearLabel, 'Employee Name :', meta.employeeName, '', '', ''].map(escCsv).join(','));
+  rows.push(new Array(14).fill('').join(','));
+  rows.push(TSO_SHEET_HEADERS.map(escCsv).join(','));
+
+  const totalRows = Math.max(31, records.length);
+  for (let i = 0; i < totalRows; i++) {
+    if (i < records.length) {
+      const r = getTeamSiteOverviewRowValues(records[i], i + 1);
+      rows.push([
+        r.srNo,
+        escCsv(r.date),
+        escCsv(r.employeeName),
+        escCsv(r.siteName),
+        escCsv(r.vendorName),
+        escCsv(r.vendorContact),
+        escCsv(r.workDescriptions),
+        r.paymentReceived,
+        r.expenses,
+        r.remainingPayment,
+        escCsv(r.materialReceived),
+        escCsv(r.materialConsumed),
+        escCsv(r.materialRemaining),
+        escCsv(r.status)
+      ].join(','));
+    } else {
+      rows.push([i + 1, '', '', '', '', '', '', '', '', '', '', '', '', ''].join(','));
+    }
+  }
+
+  const totals = computeWorkRecordsTotals(records);
+  rows.push(['', '', '', '', '', '', 'TOTAL', totals.totalReceived, totals.totalExpenses, totals.netRemaining, '', '', '', ''].join(','));
+  rows.push(new Array(14).fill('').join(','));
+  rows.push(['Prepared by: ______________', '', '', '', '', 'Checked by: ______________', '', '', '', '', '', 'Approved by: ______________', '', ''].map(escCsv).join(','));
+
+  const blob = new Blob(['\uFEFF' + rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
-  link.href = 'data:text/csv;charset=utf-8,' + encodeURIComponent(rows.join('\n'));
-  link.download = `WorkRecord_${employeeName}_${month}.csv`;
+  link.href = url;
+  link.download = `TEAM_SITE_OVERVIEW_${meta.fileSlug}.csv`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  showToast('Work record exported', 'success');
+  URL.revokeObjectURL(url);
+  showToast('CSV exported in exact Team/Site Overview format', 'success');
 }
 
-// Export All Employees' Work Records to CSV
-async function exportAllEmployeesWorkRecordsToCSV() {
-  const month = document.getElementById('admin-work-month').value;
-  if (!month) {
-    showToast('Please select a month first', 'warning');
+async function exportTeamSiteOverviewExcel(source = 'employee') {
+  const meta = buildTeamSiteOverviewExportMeta(source);
+  const records = meta.records;
+  if (!records.length) {
+    showToast('No records match your filters to export', 'warning');
     return;
   }
-  
+
+  if (!window.ExcelJS) {
+    showToast('ExcelJS library unavailable offline — downloading CSV in exact sheet format...', 'info');
+    exportTeamSiteOverviewCSV(source);
+    return;
+  }
+
   try {
-    showToast('Generating overall work progress report...', 'info');
-    // Fetch all work records for the month (passing null for employeeId fetches all)
-    const records = await API.getWorkRecords(null, month);
-    
-    if (records.length === 0) {
-      showToast(`No work records found for the month of ${month}`, 'warning');
-      return;
-    }
+    showToast('Generating styled Excel (.xlsx) sheet...', 'info');
+    const workbook = new window.ExcelJS.Workbook();
+    workbook.creator = 'Fast Engineering Solutions';
+    workbook.created = new Date();
 
-    const headers = ['S.No', 'Employee Name', 'Date', 'Performed Work', 'Received Amount', 'Expense Amount', 'Remaining Balance', 'Material Issuance', 'Material Balance', 'Other Remarks'];
-    const rows = [headers.join(',')];
-
-    records.forEach((rec, idx) => {
-      const newReceived = rec.receivedAmount !== undefined ? rec.receivedAmount : (rec.paymentIssuance || 0);
-      const carriedOver = rec.carriedOverBalance || 0;
-      const totalReceived = rec.totalReceived !== undefined ? rec.totalReceived : (newReceived + carriedOver);
-      const expense = rec.expenseAmount || 0;
-      const balance = rec.remainingBalance !== undefined ? rec.remainingBalance : (totalReceived - expense);
-
-      rows.push([
-        idx + 1,
-        `"${(rec.employeeName || '').replace(/"/g, '""')}"`,
-        formatWorkDateDisplay(rec.date),
-        `"${(rec.performedWork || '').replace(/"/g, '""')}"`,
-        newReceived,
-        expense,
-        balance,
-        `"${(rec.materialIssuance || '').replace(/"/g, '""')}"`,
-        `"${(rec.materialBalance || '').replace(/"/g, '""')}"`,
-        `"${(rec.otherRemarks || '').replace(/"/g, '""')}"`
-      ].join(','));
+    const ws = workbook.addWorksheet('TEAM SITE OVERVIEW', {
+      pageSetup: {
+        paperSize: 9, // A4
+        orientation: 'landscape',
+        fitToPage: true,
+        fitToWidth: 1,
+        fitToHeight: 0,
+        margins: { left: 0.25, right: 0.25, top: 0.3, bottom: 0.3, header: 0.15, footer: 0.15 }
+      }
     });
 
+    ws.columns = [
+      { key: 'srNo', width: 7 },
+      { key: 'date', width: 13 },
+      { key: 'employeeName', width: 18 },
+      { key: 'siteName', width: 18 },
+      { key: 'vendorName', width: 16 },
+      { key: 'vendorContact', width: 16 },
+      { key: 'workDescriptions', width: 32 },
+      { key: 'paymentReceived', width: 16 },
+      { key: 'expenses', width: 14 },
+      { key: 'remainingPayment', width: 17 },
+      { key: 'materialReceived', width: 18 },
+      { key: 'materialConsumed', width: 18 },
+      { key: 'materialRemaining', width: 18 },
+      { key: 'status', width: 14 }
+    ];
+
+    const thinBorder = {
+      top: { style: 'thin', color: { argb: 'FF475569' } },
+      left: { style: 'thin', color: { argb: 'FF475569' } },
+      bottom: { style: 'thin', color: { argb: 'FF475569' } },
+      right: { style: 'thin', color: { argb: 'FF475569' } }
+    };
+
+    // Row 1: Title Banner (exact template Row 1)
+    ws.mergeCells('A1:N1');
+    const titleCell = ws.getCell('A1');
+    titleCell.value = 'TEAM/SITE OVERVIEW SHEET';
+    titleCell.font = { name: 'Calibri', size: 15, bold: true, color: { argb: 'FFFFFFFF' } };
+    titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A5F' } };
+    titleCell.alignment = { vertical: 'middle', horizontal: 'center' };
+    ws.getRow(1).height = 30;
+
+    // Row 2: Metadata Bar (exact template Row 2 positions)
+    ws.getRow(2).height = 22;
+    const setMetaLabel = (cellRef, text) => {
+      const c = ws.getCell(cellRef);
+      c.value = text;
+      c.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+      c.alignment = { vertical: 'middle', horizontal: 'right' };
+    };
+    const setMetaValue = (range, cellRef, text, colsToStyle = []) => {
+      if (range) ws.mergeCells(range);
+      const c = ws.getCell(cellRef);
+      c.value = text;
+      const targets = colsToStyle.length ? colsToStyle : [cellRef];
+      targets.forEach(ref => {
+        const cell = ws.getCell(ref);
+        cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF1E3A5F' } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+        cell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+        cell.border = { bottom: { style: 'thin', color: { argb: 'FF334155' } } };
+      });
+    };
+
+    setMetaLabel('B2', 'Project / Site:');
+    setMetaValue('C2:D2', 'C2', meta.projectSite, ['C2', 'D2']);
+    setMetaLabel('E2', 'Month:');
+    setMetaValue('F2:G2', 'F2', meta.monthLabel, ['F2', 'G2']);
+    setMetaLabel('H2', 'Year:');
+    setMetaValue(null, 'I2', meta.yearLabel, ['I2']);
+    setMetaLabel('J2', 'Employee Name :');
+    setMetaValue('K2:N2', 'K2', meta.employeeName, ['K2', 'L2', 'M2', 'N2']);
+
+    // Row 3: Spacer row (exact template Row 3)
+    ws.getRow(3).height = 8;
+
+    // Row 4: Exact 14 Column Headers
+    const headerRow = ws.getRow(4);
+    headerRow.height = 28;
+    TSO_SHEET_HEADERS.forEach((hText, colIdx) => {
+      const cell = headerRow.getCell(colIdx + 1);
+      cell.value = hText;
+      cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2C5282' } };
+      cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+      cell.border = thinBorder;
+    });
+
+    // Rows 5..35+ (minimum 31 numbered rows matching official template)
+    const totalRows = Math.max(31, records.length);
+    for (let i = 0; i < totalRows; i++) {
+      const excelRowNum = 5 + i;
+      const row = ws.getRow(excelRowNum);
+      const hasData = i < records.length;
+      const vals = hasData ? getTeamSiteOverviewRowValues(records[i], i + 1) : null;
+
+      const rowArr = hasData
+        ? [
+            vals.srNo,
+            vals.date,
+            vals.employeeName,
+            vals.siteName,
+            vals.vendorName,
+            vals.vendorContact,
+            vals.workDescriptions,
+            vals.paymentReceived,
+            vals.expenses,
+            vals.remainingPayment,
+            vals.materialReceived,
+            vals.materialConsumed,
+            vals.materialRemaining,
+            vals.status
+          ]
+        : [i + 1, '', '', '', '', '', '', '', '', '', '', '', '', ''];
+
+      row.height = hasData
+        ? Math.max(20, Math.min(60, Math.ceil((vals.workDescriptions.length || 1) / 30) * 15 + 6))
+        : 18;
+
+      const isStriped = hasData && (i % 2 === 1);
+      for (let col = 1; col <= 14; col++) {
+        const cell = row.getCell(col);
+        cell.value = rowArr[col - 1];
+        cell.font = { name: 'Calibri', size: 9.5, color: { argb: 'FF0F172A' } };
+        cell.border = thinBorder;
+        if (isStriped) {
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+        }
+        if (col === 1 || col === 2 || col === 14) {
+          cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+        } else if (col === 8 || col === 9 || col === 10) {
+          cell.alignment = { vertical: 'middle', horizontal: 'right' };
+          if (hasData) cell.numFmt = '#,##0.00';
+        } else {
+          cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+        }
+      }
+    }
+
+    // TOTAL Summary Row
+    const totals = computeWorkRecordsTotals(records);
+    const totalRowNum = 5 + totalRows;
+    ws.mergeCells(`A${totalRowNum}:G${totalRowNum}`);
+    const totalRow = ws.getRow(totalRowNum);
+    totalRow.height = 24;
+    totalRow.getCell(1).value = 'TOTAL';
+    totalRow.getCell(8).value = totals.totalReceived;
+    totalRow.getCell(9).value = totals.totalExpenses;
+    totalRow.getCell(10).value = totals.netRemaining;
+
+    for (let col = 1; col <= 14; col++) {
+      const cell = totalRow.getCell(col);
+      cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+      cell.border = thinBorder;
+      if (col === 1) {
+        cell.alignment = { vertical: 'middle', horizontal: 'right' };
+      } else if (col === 8 || col === 9 || col === 10) {
+        cell.alignment = { vertical: 'middle', horizontal: 'right' };
+        cell.numFmt = '#,##0.00';
+      }
+    }
+
+    // Two spacer rows + Signature Footer Row (matching exact template)
+    const sigRowNum = totalRowNum + 3;
+    ws.getRow(sigRowNum).height = 24;
+    ws.mergeCells(`A${sigRowNum}:E${sigRowNum}`);
+    ws.mergeCells(`F${sigRowNum}:K${sigRowNum}`);
+    ws.mergeCells(`L${sigRowNum}:N${sigRowNum}`);
+
+    const prepCell = ws.getCell(`A${sigRowNum}`);
+    prepCell.value = 'Prepared by: ______________';
+    prepCell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FF0F172A' } };
+    prepCell.alignment = { vertical: 'middle', horizontal: 'left' };
+
+    const checkCell = ws.getCell(`F${sigRowNum}`);
+    checkCell.value = 'Checked by: ______________';
+    checkCell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FF0F172A' } };
+    checkCell.alignment = { vertical: 'middle', horizontal: 'center' };
+
+    const apprCell = ws.getCell(`L${sigRowNum}`);
+    apprCell.value = 'Approved by: ______________';
+    apprCell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FF0F172A' } };
+    apprCell.alignment = { vertical: 'middle', horizontal: 'right' };
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    const blob = new Blob([buffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = 'data:text/csv;charset=utf-8,' + encodeURIComponent(rows.join('\n'));
-    link.download = `WorkProgress_All_Employees_${month}.csv`;
+    link.href = url;
+    link.download = `TEAM_SITE_OVERVIEW_${meta.fileSlug}.xlsx`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    showToast('All employee work progress exported', 'success');
+    URL.revokeObjectURL(url);
+    showToast('Excel (.xlsx) sheet downloaded!', 'success');
   } catch (err) {
-    showToast('Failed to export work records', 'error');
-    console.error(err);
+    console.error('Excel export failed:', err);
+    showToast('Excel generation error — downloading CSV fallback', 'warning');
+    exportTeamSiteOverviewCSV(source);
   }
+}
+
+function exportWorkRecordsToCSV() {
+  exportTeamSiteOverviewCSV('admin');
+}
+
+async function exportAllEmployeesWorkRecordsToCSV() {
+  exportTeamSiteOverviewCSV('admin');
 }
 
 // ==========================================================================
@@ -3538,6 +4430,9 @@ async function handleEmployeeLogout() {
   
   selectedEmployee = null;
   userLocation = null;
+  empWorkViewScope = 'MY';
+  empWorkInitDone = false;
+  resetWorkEntryForm();
   stopShiftTimer();
   
   // Reload portal employees list
@@ -3794,182 +4689,176 @@ async function updateWorkEntryBalance() {
   remainingInput.value = remaining.toFixed(2);
 }
 
-async function exportWorkRecordsToPDF(employeeId, month, employeeName) {
-  try {
-    showToast('Generating PDF report...', 'info');
-    
-    // 1. Fetch records & profile
-    const records = await API.getWorkRecords(employeeId, month);
-    if (!records || records.length === 0) {
-      showToast('No records found for this month', 'warning');
-      return;
-    }
-    
-    const profile = await API.getWorkProfile(employeeId, month);
-    const fatherName = profile.fatherName || '—';
-    
-    // Format Month display (e.g. "June 2026")
-    const dateObj = new Date(month + '-02'); // add day to avoid timezone shifting
-    const monthDisplay = dateObj.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-    
-    // 2. Build PDF Document Container
-    const printContainer = document.createElement('div');
-    printContainer.className = 'pdf-report-wrapper';
-    
-    let htmlContent = `
-      <div class="pdf-header">
-        <h1 class="pdf-title">MONTHLY EXPENSE REPORT</h1>
-        <div class="pdf-subtitle">${monthDisplay}</div>
-        <div class="pdf-meta-grid">
-          <div class="pdf-meta-item"><strong>Employee Name:</strong> ${employeeName}</div>
-          <div class="pdf-meta-item"><strong>Father's Name:</strong> ${fatherName}</div>
-        </div>
-      </div>
-      
-      <div class="pdf-flow-container">
-    `;
-    
-    records.forEach((rec, idx) => {
-      const amountAdded = rec.receivedAmount !== undefined ? rec.receivedAmount : (rec.paymentIssuance || 0);
-      const startingBalance = rec.carriedOverBalance || 0;
-      const totalBalance = startingBalance + amountAdded;
-      const expenses = rec.expenseAmount || 0;
-      const remainingBalance = rec.remainingBalance !== undefined ? rec.remainingBalance : (totalBalance - expenses);
-      
-      const fmtStarting = startingBalance.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
-      const fmtAdded = amountAdded.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
-      const fmtTotal = totalBalance.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
-      const fmtExpenses = expenses.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
-      const fmtRemaining = remainingBalance.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
-      
-      const isLast = idx === records.length - 1;
-      
-      htmlContent += `
-        <div class="pdf-flow-row">
-          <div class="pdf-flow-date">${formatWorkDateDisplay(rec.date)}</div>
-          
-          <div class="pdf-flow-boxes">
-            <!-- Starting Balance Box -->
-            <div class="pdf-box pdf-box-starting">
-              <div class="pdf-box-title">STARTING</div>
-              <div class="pdf-box-value">PKR ${fmtStarting}</div>
-            </div>
-            
-            <div class="pdf-flow-arrow">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                <path d="M5 12h14M12 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </div>
-            
-            <!-- Amount Added Box -->
-            <div class="pdf-box pdf-box-received">
-              <div class="pdf-box-title">ADDED</div>
-              <div class="pdf-box-value">+PKR ${fmtAdded}</div>
-              <div class="pdf-box-total">Total: PKR ${fmtTotal}</div>
-            </div>
-            
-            <div class="pdf-flow-arrow">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                <path d="M5 12h14M12 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </div>
-            
-            <!-- Expense Box -->
-            <div class="pdf-box pdf-box-expense">
-              <div class="pdf-box-title">EXPENSES</div>
-              <div class="pdf-box-value">-PKR ${fmtExpenses}</div>
-              <div class="pdf-box-desc" title="${rec.performedWork || ''}">Work: ${rec.performedWork || 'Daily task'}</div>
-            </div>
-            
-            <div class="pdf-flow-arrow">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                <path d="M5 12h14M12 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </div>
-            
-            <!-- Remaining Balance Box -->
-            <div class="pdf-box pdf-box-balance">
-              <div class="pdf-box-title">REMAINING</div>
-              <div class="pdf-box-value">PKR ${fmtRemaining}</div>
-            </div>
-          </div>
+async function exportTeamSiteOverviewPDF(source = 'employee') {
+  const meta = buildTeamSiteOverviewExportMeta(source);
+  const records = meta.records;
+  if (!records || records.length === 0) {
+    showToast('No records match your filters to export', 'warning');
+    return;
+  }
+
+  const overlay = document.createElement('div');
+  overlay.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.82); z-index:999995; display:flex; align-items:center; justify-content:center; color:#ffffff; font-family:Inter,sans-serif; font-size:1rem; font-weight:600;';
+  overlay.innerHTML = '<div style="background:#1e293b; border:1px solid rgba(99,102,241,0.45); padding:1.25rem 2rem; border-radius:12px; box-shadow:0 20px 50px rgba(0,0,0,0.6);">📄 Generating TEAM/SITE OVERVIEW PDF...</div>';
+  document.body.appendChild(overlay);
+
+  const printContainer = document.createElement('div');
+  printContainer.id = 'tso-pdf-render-target';
+  printContainer.style.cssText = 'position:fixed; left:0; top:0; width:1120px; z-index:999990; background:#ffffff; color:#0f172a; box-sizing:border-box; padding:14px 18px; font-family:Calibri, Arial, Helvetica, sans-serif; font-size:9.5px; line-height:1.25; overflow:visible;';
+
+  const totalRows = Math.max(31, records.length);
+  const totals = computeWorkRecordsTotals(records);
+  const fmtMoney = (n) => Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  let rowsHtml = '';
+  for (let i = 0; i < totalRows; i++) {
+    if (i < records.length) {
+      const r = getTeamSiteOverviewRowValues(records[i], i + 1);
+      const rowBg = i % 2 === 1 ? '#f8fafc' : '#ffffff';
+      rowsHtml += `
+        <tr style="background:${rowBg}; page-break-inside:avoid;">
+          <td style="border:1px solid #475569; padding:3px 4px; text-align:center; font-weight:600;">${r.srNo}</td>
+          <td style="border:1px solid #475569; padding:3px 4px; text-align:center; white-space:nowrap;">${tsoEscapeHtml(r.date)}</td>
+          <td style="border:1px solid #475569; padding:3px 4px; font-weight:600;">${tsoEscapeHtml(r.employeeName)}</td>
+          <td style="border:1px solid #475569; padding:3px 4px;">${tsoEscapeHtml(r.siteName)}</td>
+          <td style="border:1px solid #475569; padding:3px 4px;">${tsoEscapeHtml(r.vendorName)}</td>
+          <td style="border:1px solid #475569; padding:3px 4px; white-space:nowrap;">${tsoEscapeHtml(r.vendorContact)}</td>
+          <td style="border:1px solid #475569; padding:3px 4px; word-break:break-word;">${tsoEscapeHtml(r.workDescriptions)}</td>
+          <td style="border:1px solid #475569; padding:3px 4px; text-align:right; white-space:nowrap;">${fmtMoney(r.paymentReceived)}</td>
+          <td style="border:1px solid #475569; padding:3px 4px; text-align:right; white-space:nowrap;">${fmtMoney(r.expenses)}</td>
+          <td style="border:1px solid #475569; padding:3px 4px; text-align:right; font-weight:700; white-space:nowrap;">${fmtMoney(r.remainingPayment)}</td>
+          <td style="border:1px solid #475569; padding:3px 4px;">${tsoEscapeHtml(r.materialReceived)}</td>
+          <td style="border:1px solid #475569; padding:3px 4px;">${tsoEscapeHtml(r.materialConsumed)}</td>
+          <td style="border:1px solid #475569; padding:3px 4px;">${tsoEscapeHtml(r.materialRemaining)}</td>
+          <td style="border:1px solid #475569; padding:3px 4px; text-align:center; font-weight:600;">${tsoEscapeHtml(r.status)}</td>
+        </tr>
       `;
-      
-      if (!isLast) {
-        htmlContent += `
-          <div class="pdf-row-connector">
-            <svg width="100%" height="45" viewBox="0 0 100 45" preserveAspectRatio="none">
-              <path d="M 85 0 L 85 20 L 15 20 L 15 40" fill="none" stroke="#6366f1" stroke-width="2.5" stroke-dasharray="5 5" stroke-linecap="round"/>
-              <polygon points="15,45 10,37 20,37" fill="#6366f1"/>
-            </svg>
-          </div>
-        `;
-      }
-      
-      htmlContent += `</div>`;
-    });
-    
-    const totalReceivedSum = records.reduce((sum, r) => sum + (r.receivedAmount || 0), 0);
-    const totalExpenseSum = records.reduce((sum, r) => sum + (r.expenseAmount || 0), 0);
-    const endingBalance = records[records.length - 1].remainingBalance || 0;
-    
-    htmlContent += `
+    } else {
+      rowsHtml += `
+        <tr style="background:#ffffff; height:17px;">
+          <td style="border:1px solid #64748b; padding:2px 4px; text-align:center; color:#475569;">${i + 1}</td>
+          <td style="border:1px solid #64748b; padding:2px 4px;"></td>
+          <td style="border:1px solid #64748b; padding:2px 4px;"></td>
+          <td style="border:1px solid #64748b; padding:2px 4px;"></td>
+          <td style="border:1px solid #64748b; padding:2px 4px;"></td>
+          <td style="border:1px solid #64748b; padding:2px 4px;"></td>
+          <td style="border:1px solid #64748b; padding:2px 4px;"></td>
+          <td style="border:1px solid #64748b; padding:2px 4px;"></td>
+          <td style="border:1px solid #64748b; padding:2px 4px;"></td>
+          <td style="border:1px solid #64748b; padding:2px 4px;"></td>
+          <td style="border:1px solid #64748b; padding:2px 4px;"></td>
+          <td style="border:1px solid #64748b; padding:2px 4px;"></td>
+          <td style="border:1px solid #64748b; padding:2px 4px;"></td>
+          <td style="border:1px solid #64748b; padding:2px 4px;"></td>
+        </tr>
+      `;
+    }
+  }
+
+  printContainer.innerHTML = `
+    <div style="width:100%; border:1.5px solid #1e3a5f; background:#ffffff;">
+      <!-- Row 1: Exact Template Title -->
+      <div style="background:#1e3a5f; color:#ffffff; text-align:center; padding:8px 12px; font-size:15px; font-weight:800; letter-spacing:0.06em;">
+        TEAM/SITE OVERVIEW SHEET
       </div>
-      
-      <div class="pdf-footer-summary">
-        <h3 class="pdf-summary-title">MONTHLY SUMMARY</h3>
-        <div class="pdf-summary-grid">
-          <div class="pdf-summary-card">
-            <span class="pdf-card-label">Total Cash Received</span>
-            <span class="pdf-card-val text-success">PKR ${totalReceivedSum.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
-          </div>
-          <div class="pdf-summary-card">
-            <span class="pdf-card-label">Total Expenses</span>
-            <span class="pdf-card-val text-danger">PKR ${totalExpenseSum.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
-          </div>
-          <div class="pdf-summary-card">
-            <span class="pdf-card-label">Ending Balance (Carried Over)</span>
-            <span class="pdf-card-val text-primary">PKR ${endingBalance.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
-          </div>
-        </div>
-        <div class="pdf-signature-section">
-          <div class="pdf-signature-line">
-            <div class="sig-line"></div>
-            <span>Employee Signature</span>
-          </div>
-          <div class="pdf-signature-line">
-            <div class="sig-line"></div>
-            <span>Manager Signature</span>
-          </div>
-        </div>
-      </div>
-    `;
-    
-    printContainer.innerHTML = htmlContent;
-    document.body.appendChild(printContainer);
-    
+
+      <!-- Row 2: Exact Template Header Metadata -->
+      <table style="width:100%; border-collapse:collapse; background:#f1f5f9; border-bottom:1.5px solid #334155; font-size:10px;">
+        <tr>
+          <td style="padding:6px 8px; font-weight:700; color:#0f172a; white-space:nowrap; width:10%;">Project / Site:</td>
+          <td style="padding:6px 8px; font-weight:700; color:#1e3a5f; border-right:1px solid #cbd5e1; width:22%;">${tsoEscapeHtml(meta.projectSite)}</td>
+          <td style="padding:6px 8px; font-weight:700; color:#0f172a; white-space:nowrap; width:7%;">Month:</td>
+          <td style="padding:6px 8px; font-weight:700; color:#1e3a5f; border-right:1px solid #cbd5e1; width:18%;">${tsoEscapeHtml(meta.monthLabel)}</td>
+          <td style="padding:6px 8px; font-weight:700; color:#0f172a; white-space:nowrap; width:6%;">Year:</td>
+          <td style="padding:6px 8px; font-weight:700; color:#1e3a5f; border-right:1px solid #cbd5e1; width:9%;">${tsoEscapeHtml(meta.yearLabel)}</td>
+          <td style="padding:6px 8px; font-weight:700; color:#0f172a; white-space:nowrap; width:12%;">Employee Name :</td>
+          <td style="padding:6px 8px; font-weight:700; color:#1e3a5f; width:16%;">${tsoEscapeHtml(meta.employeeName)}</td>
+        </tr>
+      </table>
+
+      <!-- Row 4+: Exact 14-Column Data Table -->
+      <table style="width:100%; border-collapse:collapse; margin-top:6px; font-size:8.6px; table-layout:fixed;">
+        <colgroup>
+          <col style="width:3.5%;" />
+          <col style="width:6.8%;" />
+          <col style="width:8.5%;" />
+          <col style="width:8.2%;" />
+          <col style="width:7.5%;" />
+          <col style="width:7.5%;" />
+          <col style="width:14.5%;" />
+          <col style="width:6.8%;" />
+          <col style="width:6.2%;" />
+          <col style="width:7.2%;" />
+          <col style="width:6.2%;" />
+          <col style="width:6.2%;" />
+          <col style="width:6.2%;" />
+          <col style="width:4.7%;" />
+        </colgroup>
+        <thead>
+          <tr style="background:#2c5282; color:#ffffff;">
+            ${TSO_SHEET_HEADERS.map(h => `<th style="border:1px solid #1e293b; padding:5px 3px; text-align:center; font-weight:700; vertical-align:middle; word-wrap:break-word;">${tsoEscapeHtml(h)}</th>`).join('')}
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+          <tr style="background:#e2e8f0; font-weight:800; color:#0f172a;">
+            <td colspan="7" style="border:1px solid #334155; padding:5px 8px; text-align:right; letter-spacing:0.04em;">TOTAL</td>
+            <td style="border:1px solid #334155; padding:5px 4px; text-align:right; white-space:nowrap;">${fmtMoney(totals.totalReceived)}</td>
+            <td style="border:1px solid #334155; padding:5px 4px; text-align:right; white-space:nowrap;">${fmtMoney(totals.totalExpenses)}</td>
+            <td style="border:1px solid #334155; padding:5px 4px; text-align:right; white-space:nowrap;">${fmtMoney(totals.netRemaining)}</td>
+            <td colspan="4" style="border:1px solid #334155; padding:5px 4px;"></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <!-- Signature Footer Row (Exact Template Positions) -->
+      <table style="width:100%; border-collapse:collapse; margin-top:22px; margin-bottom:10px; font-size:10.5px; font-weight:700; color:#0f172a;">
+        <tr>
+          <td style="width:33.3%; padding:4px 12px; text-align:left;">Prepared by: ______________</td>
+          <td style="width:33.3%; padding:4px 12px; text-align:center;">Checked by: ______________</td>
+          <td style="width:33.3%; padding:4px 12px; text-align:right;">Approved by: ______________</td>
+        </tr>
+      </table>
+    </div>
+  `;
+
+  document.body.appendChild(printContainer);
+
+  try {
     if (window.html2pdf) {
       const opt = {
-        margin:       [10, 10, 15, 10],
-        filename:     `${employeeName}_Expense_Report_${month}.pdf`,
-        image:        { type: 'jpeg', quality: 0.98 },
-        html2canvas:  { scale: 2, useCORS: true },
-        jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' },
-        pagebreak:    { mode: ['avoid-all', 'css', 'legacy'] }
+        margin: [5, 5, 5, 5],
+        filename: `TEAM_SITE_OVERVIEW_${meta.fileSlug}.pdf`,
+        image: { type: 'jpeg', quality: 0.98 },
+        html2canvas: {
+          scale: 2,
+          useCORS: true,
+          logging: false,
+          scrollX: 0,
+          scrollY: 0,
+          windowWidth: 1120
+        },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' },
+        pagebreak: { mode: ['css', 'legacy'] }
       };
-      
-      await html2pdf().set(opt).from(printContainer).save();
-      document.body.removeChild(printContainer);
-      showToast('PDF downloaded successfully!', 'success');
+      await window.html2pdf().set(opt).from(printContainer).save();
+      showToast('PDF downloaded in exact Team/Site Overview format!', 'success');
     } else {
       showToast('html2pdf library offline. Opening browser print dialog...', 'info');
       window.print();
-      document.body.removeChild(printContainer);
     }
   } catch (err) {
-    console.error('Error generating PDF:', err);
+    console.error('Error generating Team/Site Overview PDF:', err);
     showToast('Failed to generate PDF', 'error');
+  } finally {
+    if (document.body.contains(printContainer)) document.body.removeChild(printContainer);
+    if (document.body.contains(overlay)) document.body.removeChild(overlay);
   }
+}
+
+// Backward-compatible alias
+async function exportWorkRecordsToPDF() {
+  return exportTeamSiteOverviewPDF('employee');
 }
 
 // ==========================================================================
@@ -4121,54 +5010,199 @@ document.addEventListener('DOMContentLoaded', () => {
   // Settings update form
   document.getElementById('form-settings').addEventListener('submit', handleSettingsSubmit);
 
-  // Employee work record tabs & forms
+  // Employee work record tabs, search/filter controls & forms
   document.querySelectorAll('.emp-tab-btn').forEach(btn => {
     btn.addEventListener('click', () => switchEmployeeTab(btn.getAttribute('data-emp-tab')));
   });
-  document.getElementById('emp-work-month').addEventListener('change', loadEmployeeWorkRecords);
-  document.getElementById('btn-save-work-profile').addEventListener('click', handleSaveWorkProfile);
-  document.getElementById('form-add-work-entry').addEventListener('submit', handleAddWorkEntry);
-  
-  // Real-time balance calculations for clock-out modal
-  document.getElementById('clockout-received').addEventListener('input', () => {
-    const dateStr = getLocalDateString();
-    updateAutoCalculatedBalance(dateStr);
-  });
-  document.getElementById('clockout-expense').addEventListener('input', () => {
-    const dateStr = getLocalDateString();
-    updateAutoCalculatedBalance(dateStr);
-  });
-  
-  // Real-time balance calculations for "Add Daily Entry" form
-  document.getElementById('work-entry-date').addEventListener('change', updateWorkEntryBalance);
-  document.getElementById('work-entry-payment').addEventListener('input', updateWorkEntryBalance);
-  document.getElementById('work-entry-expense').addEventListener('input', updateWorkEntryBalance);
-  
-  // PDF Exports
-  document.getElementById('btn-export-work-pdf').addEventListener('click', () => {
-    if (selectedEmployee) {
-      const month = document.getElementById('emp-work-month').value;
-      exportWorkRecordsToPDF(selectedEmployee.id, month, selectedEmployee.name);
-    }
-  });
-  document.getElementById('btn-export-work-pdf-admin').addEventListener('click', () => {
-    const empId = document.getElementById('admin-work-employee').value;
-    const month = document.getElementById('admin-work-month').value;
-    const empSelect = document.getElementById('admin-work-employee');
-    const empName = empSelect.options[empSelect.selectedIndex]?.text || 'Employee';
-    if (empId && month) {
-      exportWorkRecordsToPDF(empId, month, empName);
-    } else {
-      showToast('Please select an employee and a month first', 'warning');
-    }
+
+  document.getElementById('form-add-work-entry')?.addEventListener('submit', handleAddWorkEntry);
+  document.getElementById('btn-cancel-work-edit')?.addEventListener('click', resetWorkEntryForm);
+  document.getElementById('emp-work-project-site')?.addEventListener('input', (e) => {
+    e.target.dataset.userEdited = e.target.value.trim() ? '1' : '';
   });
 
-  // Admin work records
-  document.getElementById('admin-work-employee').addEventListener('change', loadAdminWorkRecords);
-  document.getElementById('admin-work-month').addEventListener('change', loadAdminWorkRecords);
-  document.getElementById('btn-export-work-csv').addEventListener('click', exportWorkRecordsToCSV);
-  document.getElementById('btn-export-all-work-csv').addEventListener('click', exportAllEmployeesWorkRecordsToCSV);
-  document.getElementById('admin-work-month').value = getCurrentMonthString();
+  // Employee View Scope Pills (My Records / All Team)
+  document.querySelectorAll('.emp-work-scope-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      empWorkViewScope = btn.getAttribute('data-emp-work-scope') || 'MY';
+      document.querySelectorAll('.emp-work-scope-btn').forEach(b => {
+        const isAct = b.getAttribute('data-emp-work-scope') === empWorkViewScope;
+        b.classList.toggle('active', isAct);
+        b.classList.toggle('btn-primary', isAct);
+        b.classList.toggle('btn-secondary', !isAct);
+      });
+      loadEmployeeWorkRecords();
+    });
+  });
+
+  // Employee Search by Name (triggers team search automatically if non-empty)
+  let empNameSearchTimer = null;
+  document.getElementById('emp-work-search-name')?.addEventListener('input', () => {
+    clearTimeout(empNameSearchTimer);
+    empNameSearchTimer = setTimeout(() => {
+      loadEmployeeWorkRecords();
+    }, 180);
+  });
+
+  // Employee Site Select & Search by Site Name
+  document.getElementById('emp-work-site-select')?.addEventListener('change', () => {
+    const pSite = document.getElementById('emp-work-project-site');
+    if (pSite) pSite.dataset.userEdited = '';
+    applyEmpWorkLocalFilters();
+  });
+  document.getElementById('emp-work-search-site')?.addEventListener('input', () => {
+    const pSite = document.getElementById('emp-work-project-site');
+    if (pSite) pSite.dataset.userEdited = '';
+    applyEmpWorkLocalFilters();
+  });
+
+  // Employee Tenure-wise Search Preset, Month & Custom From/To Date
+  document.getElementById('emp-work-tenure-preset')?.addEventListener('change', (e) => {
+    const range = computeTenureDateRange(e.target.value);
+    if (range) {
+      const mEl = document.getElementById('emp-work-month');
+      const fEl = document.getElementById('emp-work-date-from');
+      const tEl = document.getElementById('emp-work-date-to');
+      if (mEl) mEl.value = range.month || '';
+      if (fEl) fEl.value = range.from || '';
+      if (tEl) tEl.value = range.to || '';
+    }
+    loadEmployeeWorkRecords();
+  });
+  document.getElementById('emp-work-month')?.addEventListener('change', (e) => {
+    const bounds = getMonthDateBounds(e.target.value);
+    const fEl = document.getElementById('emp-work-date-from');
+    const tEl = document.getElementById('emp-work-date-to');
+    const pEl = document.getElementById('emp-work-tenure-preset');
+    if (fEl) fEl.value = bounds.from;
+    if (tEl) tEl.value = bounds.to;
+    if (pEl) pEl.value = e.target.value === getCurrentMonthString() ? 'THIS_MONTH' : 'CUSTOM';
+    loadEmployeeWorkRecords();
+  });
+  ['emp-work-date-from', 'emp-work-date-to'].forEach(id => {
+    document.getElementById(id)?.addEventListener('change', () => {
+      const pEl = document.getElementById('emp-work-tenure-preset');
+      const mEl = document.getElementById('emp-work-month');
+      if (pEl) pEl.value = 'CUSTOM';
+      if (mEl) mEl.value = '';
+      loadEmployeeWorkRecords();
+    });
+  });
+  document.getElementById('btn-emp-work-reset')?.addEventListener('click', () => {
+    empWorkViewScope = 'MY';
+    document.querySelectorAll('.emp-work-scope-btn').forEach(b => {
+      const isAct = b.getAttribute('data-emp-work-scope') === 'MY';
+      b.classList.toggle('active', isAct);
+      b.classList.toggle('btn-primary', isAct);
+      b.classList.toggle('btn-secondary', !isAct);
+    });
+    const defRange = computeTenureDateRange('THIS_MONTH');
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+    setVal('emp-work-search-name', '');
+    setVal('emp-work-site-select', '');
+    setVal('emp-work-search-site', '');
+    setVal('emp-work-tenure-preset', 'THIS_MONTH');
+    setVal('emp-work-month', defRange.month);
+    setVal('emp-work-date-from', defRange.from);
+    setVal('emp-work-date-to', defRange.to);
+    const pSite = document.getElementById('emp-work-project-site');
+    if (pSite) { pSite.value = ''; pSite.dataset.userEdited = ''; }
+    loadEmployeeWorkRecords();
+  });
+
+  // Real-time balance & material calculations for Clock-Out Modal
+  document.getElementById('clockout-date')?.addEventListener('change', (e) => {
+    updateClockOutMonthYearDisplay();
+    updateAutoCalculatedBalance(e.target.value || getLocalDateString());
+  });
+  document.getElementById('clockout-received')?.addEventListener('input', () => {
+    const dateStr = document.getElementById('clockout-date')?.value || getLocalDateString();
+    updateAutoCalculatedBalance(dateStr);
+  });
+  document.getElementById('clockout-expense')?.addEventListener('input', () => {
+    const dateStr = document.getElementById('clockout-date')?.value || getLocalDateString();
+    updateAutoCalculatedBalance(dateStr);
+  });
+  document.getElementById('clockout-material-received')?.addEventListener('input', updateClockOutMaterialRemaining);
+  document.getElementById('clockout-material-consumed')?.addEventListener('input', updateClockOutMaterialRemaining);
+
+  // Real-time balance & material calculations for "Add Daily Entry" form
+  document.getElementById('work-entry-date')?.addEventListener('change', updateWorkEntryBalance);
+  document.getElementById('work-entry-payment')?.addEventListener('input', updateWorkEntryBalance);
+  document.getElementById('work-entry-expense')?.addEventListener('input', updateWorkEntryBalance);
+  document.getElementById('work-entry-material')?.addEventListener('input', updateWorkEntryMaterialRemaining);
+  document.getElementById('work-entry-mat-consumed')?.addEventListener('input', updateWorkEntryMaterialRemaining);
+
+  // Excel (.xlsx) & PDF Exports — Employee Side
+  document.getElementById('btn-emp-export-work-excel')?.addEventListener('click', () => {
+    exportTeamSiteOverviewExcel('employee');
+  });
+  document.getElementById('btn-export-work-pdf')?.addEventListener('click', () => {
+    exportTeamSiteOverviewPDF('employee');
+  });
+
+  // Excel (.xlsx), PDF & CSV Exports — Admin Side
+  document.getElementById('btn-export-work-excel-admin')?.addEventListener('click', () => {
+    exportTeamSiteOverviewExcel('admin');
+  });
+  document.getElementById('btn-export-work-pdf-admin')?.addEventListener('click', () => {
+    exportTeamSiteOverviewPDF('admin');
+  });
+  document.getElementById('btn-export-work-csv')?.addEventListener('click', () => {
+    exportTeamSiteOverviewCSV('admin');
+  });
+  document.getElementById('btn-refresh-admin-work')?.addEventListener('click', loadAdminWorkRecords);
+
+  // Admin Work & Payment Search Controls (Employee, Name, Site, Tenure)
+  document.getElementById('admin-work-employee')?.addEventListener('change', applyAdminWorkLocalFilters);
+  document.getElementById('admin-work-search-name')?.addEventListener('input', applyAdminWorkLocalFilters);
+  document.getElementById('admin-work-site-select')?.addEventListener('change', applyAdminWorkLocalFilters);
+  document.getElementById('admin-work-search-site')?.addEventListener('input', applyAdminWorkLocalFilters);
+
+  document.getElementById('admin-work-tenure-preset')?.addEventListener('change', (e) => {
+    const range = computeTenureDateRange(e.target.value);
+    if (range) {
+      const mEl = document.getElementById('admin-work-month');
+      const fEl = document.getElementById('admin-work-date-from');
+      const tEl = document.getElementById('admin-work-date-to');
+      if (mEl) mEl.value = range.month || '';
+      if (fEl) fEl.value = range.from || '';
+      if (tEl) tEl.value = range.to || '';
+    }
+    loadAdminWorkRecords();
+  });
+  document.getElementById('admin-work-month')?.addEventListener('change', (e) => {
+    const bounds = getMonthDateBounds(e.target.value);
+    const fEl = document.getElementById('admin-work-date-from');
+    const tEl = document.getElementById('admin-work-date-to');
+    const pEl = document.getElementById('admin-work-tenure-preset');
+    if (fEl) fEl.value = bounds.from;
+    if (tEl) tEl.value = bounds.to;
+    if (pEl) pEl.value = e.target.value === getCurrentMonthString() ? 'THIS_MONTH' : 'CUSTOM';
+    loadAdminWorkRecords();
+  });
+  ['admin-work-date-from', 'admin-work-date-to'].forEach(id => {
+    document.getElementById(id)?.addEventListener('change', () => {
+      const pEl = document.getElementById('admin-work-tenure-preset');
+      const mEl = document.getElementById('admin-work-month');
+      if (pEl) pEl.value = 'CUSTOM';
+      if (mEl) mEl.value = '';
+      loadAdminWorkRecords();
+    });
+  });
+  document.getElementById('btn-admin-work-reset')?.addEventListener('click', () => {
+    const defRange = computeTenureDateRange('THIS_MONTH');
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+    setVal('admin-work-employee', '');
+    setVal('admin-work-search-name', '');
+    setVal('admin-work-site-select', '');
+    setVal('admin-work-search-site', '');
+    setVal('admin-work-tenure-preset', 'THIS_MONTH');
+    setVal('admin-work-month', defRange.month);
+    setVal('admin-work-date-from', defRange.from);
+    setVal('admin-work-date-to', defRange.to);
+    loadAdminWorkRecords();
+  });
 
   // Work Progress dashboard
   document.getElementById('progress-date-filter').addEventListener('change', loadWorkProgress);

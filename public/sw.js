@@ -1,4 +1,4 @@
-const CACHE_NAME = 'attendance-portal-v286-nocache';
+const CACHE_NAME = 'attendance-portal-v288-nocache';
 
 // Install Event - skip waiting immediately
 self.addEventListener('install', (e) => {

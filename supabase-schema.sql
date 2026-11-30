@@ -86,16 +86,28 @@ CREATE TABLE IF NOT EXISTS work_records (
   "employeeName"     TEXT NOT NULL,
   "month"            TEXT NOT NULL,
   "date"             TEXT NOT NULL,
+  "siteName"         TEXT DEFAULT '',
+  "vendorName"       TEXT DEFAULT '',
+  "vendorContact"    TEXT DEFAULT '',
   "performedWork"    TEXT NOT NULL,
   "receivedAmount"   NUMERIC DEFAULT 0,
   "expenseAmount"    NUMERIC DEFAULT 0,
   "paymentIssuance"  NUMERIC,
   "balancePayment"   TEXT,
   "materialIssuance" TEXT,
+  "materialConsumed" TEXT DEFAULT '',
   "materialBalance"  TEXT,
   "otherRemarks"     TEXT,
+  "status"           TEXT DEFAULT '',
   "createdAt"        TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
+
+-- Safe additive columns for Team/Site Overview Sheet fields on existing work_records table
+ALTER TABLE work_records ADD COLUMN IF NOT EXISTS "siteName" TEXT DEFAULT '';
+ALTER TABLE work_records ADD COLUMN IF NOT EXISTS "vendorName" TEXT DEFAULT '';
+ALTER TABLE work_records ADD COLUMN IF NOT EXISTS "vendorContact" TEXT DEFAULT '';
+ALTER TABLE work_records ADD COLUMN IF NOT EXISTS "materialConsumed" TEXT DEFAULT '';
+ALTER TABLE work_records ADD COLUMN IF NOT EXISTS "status" TEXT DEFAULT '';
 
 -- 5. Work Profiles Table (one per employee per month)
 CREATE TABLE IF NOT EXISTS work_profiles (
@@ -159,9 +171,10 @@ CREATE TABLE IF NOT EXISTS accounts_pdfs (
 CREATE INDEX IF NOT EXISTS idx_attendance_employee_id   ON attendance("employeeId");
 CREATE INDEX IF NOT EXISTS idx_attendance_employee_name ON attendance("employeeName");
 CREATE INDEX IF NOT EXISTS idx_attendance_date          ON attendance("date");
-CREATE INDEX IF NOT EXISTS idx_work_records_employee_id ON work_records("employeeId");
-CREATE INDEX IF NOT EXISTS idx_work_records_month       ON work_records("month");
-CREATE INDEX IF NOT EXISTS idx_work_records_date        ON work_records("date");
+CREATE INDEX IF NOT EXISTS idx_work_records_employee_id   ON work_records("employeeId");
+CREATE INDEX IF NOT EXISTS idx_work_records_employee_name ON work_records("employeeName");
+CREATE INDEX IF NOT EXISTS idx_work_records_month         ON work_records("month");
+CREATE INDEX IF NOT EXISTS idx_work_records_date          ON work_records("date");
 CREATE INDEX IF NOT EXISTS idx_employees_token          ON employees("token");
 CREATE INDEX IF NOT EXISTS idx_form_submissions_employee_id ON form_submissions("employeeId");
 CREATE INDEX IF NOT EXISTS idx_form_submissions_type    ON form_submissions("formType");
