@@ -2,6 +2,7 @@
 const db = require('../db');
 const integration = require('../integration-client');
 const billManagementIntegration = require('../bill-management-integration');
+const hrIntegration = require('../hr-integration');
 
 // Parse request body
 // Parse request body
@@ -1629,6 +1630,21 @@ module.exports = async (req, res) => {
     if (path.startsWith('integration/bill-management')) {
       const rawBody = method === 'POST' ? await readRawBody(req) : '';
       const handled = await billManagementIntegration.handleBillManagementRoute({
+        method,
+        path,
+        url: req.url,
+        query,
+        headers,
+        rawBody
+      });
+      if (handled) {
+        return res.status(handled.status).json(handled.body);
+      }
+    }
+
+    if (path.startsWith('integration/hr')) {
+      const rawBody = method === 'POST' ? await readRawBody(req) : '';
+      const handled = await hrIntegration.handleHrIntegrationRoute({
         method,
         path,
         url: req.url,

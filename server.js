@@ -10,6 +10,7 @@ require('dotenv').config();
 const db = require('./db');
 const integration = require('./integration-client');
 const billManagementIntegration = require('./bill-management-integration');
+const hrIntegration = require('./hr-integration');
 
 // Initialize Supabase client only if credentials exist
 let supabase = null;
@@ -1652,6 +1653,30 @@ app.use('/api/integration/bill-management', async (req, res, next) => {
     return next();
   } catch (err) {
     return res.status(err.status || 500).json({ success: false, error: err.message || 'Bill management request failed.' });
+  }
+});
+
+// /api/integration/hr/* (HMAC-authenticated HR, Attendance & Media sync endpoints)
+app.use('/api/integration/hr', async (req, res, next) => {
+  try {
+    const cleanPath = String(req.originalUrl || req.url || '').split('?')[0].replace(/^\/api\//, '');
+    const rawBody = req.method === 'POST'
+      ? (req.rawBody !== undefined ? req.rawBody : JSON.stringify(req.body || {}))
+      : '';
+    const handled = await hrIntegration.handleHrIntegrationRoute({
+      method: req.method,
+      path: cleanPath,
+      url: req.originalUrl || req.url,
+      query: req.query || {},
+      headers: req.headers,
+      rawBody
+    });
+    if (handled) {
+      return res.status(handled.status).json(handled.body);
+    }
+    return next();
+  } catch (err) {
+    return res.status(err.status || 500).json({ success: false, error: err.message || 'HR integration request failed.' });
   }
 });
 

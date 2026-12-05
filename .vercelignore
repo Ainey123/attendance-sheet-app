@@ -1,6 +1,10 @@
-# Exclude local temporary files from Vercel deployment
+# Exclude local temporary files and env dumps from Vercel deployment
 attendance_sheet.csv
 Start_Attendance_App.bat
 Dockerfile
 render.yaml
 server.js
+.env
+.env*
+.git/
+*.log
