@@ -6680,8 +6680,9 @@ function startMessageNotificationPolling(employeeId) {
   _lastUnreadCount = 0;
   // Immediate first check
   checkAndShowMessageNotification(employeeId);
-  // Then every 30 seconds
+  // Then every 30 seconds (skip when tab is hidden to save serverless CPU)
   _msgPollInterval = setInterval(function() {
+    if (typeof document !== 'undefined' && document.hidden) return;
     checkAndShowMessageNotification(employeeId);
   }, 30000);
 }
