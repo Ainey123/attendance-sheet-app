@@ -47,11 +47,20 @@ async function handleHrIntegrationRoute({ method, path, url, query = {}, headers
       const month = String(query.month || defaultMonth).trim();
       const date = query.date ? String(query.date).trim() : now.toLocaleDateString('en-CA', { timeZone: 'Asia/Karachi' });
 
-      const [employees, attendance, forms] = await Promise.all([
+      const [employees, rawAttendance, forms, settings] = await Promise.all([
         db.getEmployees(false).catch(() => []),
         db.getAttendance(date).catch(() => []),
-        db.getFormSubmissions(null, null).catch(() => [])
+        db.getFormSubmissions(null, null).catch(() => []),
+        typeof db.getSettings === 'function' ? db.getSettings().catch(() => ({})) : Promise.resolve({})
       ]);
+
+      const attendance = (rawAttendance || []).map((a) => ({
+        ...a,
+        isLate: Boolean(a.isLate),
+        lateMinutes: Number(a.lateMinutes || 0),
+        expenseAmount: Number(a.expenseAmount || 0),
+        hasPhoto: Boolean(a.image && typeof a.image === 'string' && a.image.length > 20)
+      }));
 
       const leaveApplications = (forms || []).filter(
         (f) => String(f.formType || '').toLowerCase().includes('leave')
@@ -88,8 +97,14 @@ async function handleHrIntegrationRoute({ method, path, url, query = {}, headers
           employees,
           stats: {
             totalEmployees: employees.length,
+            activeEmployees: employees.filter((e) => !e.isArchived && e.active !== false).length,
             presentToday: presentIds.size,
-            clockedInNow: employees.filter((e) => e.status === 'IN').length
+            clockedInNow: employees.filter((e) => e.status === 'IN').length,
+            lateToday: attendance.filter((a) => a.isLate).length
+          },
+          settingsSummary: {
+            officeName: settings?.officeName || 'FES Office',
+            dutyTiming: settings?.dutyTiming || '21:00'
           },
           attendance,
           leaveApplications,
@@ -172,6 +187,8 @@ async function handleHrIntegrationRoute({ method, path, url, query = {}, headers
           performanceNotes: a.performanceNotes || '',
           location: a.location || '',
           outLocation: a.outLocation || '',
+          clockInLocation: a.clockInLocation || null,
+          clockOutLocation: a.clockOutLocation || null,
           hasPhoto: Boolean(a.image && String(a.image).length > 20)
         }));
 
