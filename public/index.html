@@ -37,7 +37,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=288">
+  <link rel="stylesheet" href="style.css?v=290">
 
   <!-- html2pdf.js for generating exact Team/Site Overview & expense PDF reports -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
@@ -67,7 +67,7 @@
           </svg>
         </div>
         <div>
-          <h1 id="office-title" style="display:inline-flex; align-items:center;">Office Attendance <span style="font-size:0.68rem; padding:0.15rem 0.45rem; background:rgba(34,197,94,0.2); color:#4ade80; border:1px solid rgba(34,197,94,0.4); border-radius:12px; margin-left:0.5rem; font-weight:600;">v288 LIVE</span></h1>
+          <h1 id="office-title" style="display:inline-flex; align-items:center;">Office Attendance <span style="font-size:0.68rem; padding:0.15rem 0.45rem; background:rgba(34,197,94,0.2); color:#4ade80; border:1px solid rgba(34,197,94,0.4); border-radius:12px; margin-left:0.5rem; font-weight:600;">v290 LIVE</span></h1>
           <p class="subtitle">Daily Registry & Tracker</p>
         </div>
       </div>
@@ -1144,13 +1144,19 @@
       <div class="admin-wrapper">
         
         <!-- Sidebar Navigation -->
-        <aside class="admin-sidebar">
-          <div class="sidebar-user">
-            <div class="sidebar-avatar">A</div>
-            <div class="sidebar-info">
-              <h3>Administrator</h3>
-              <p class="badge-role badge-admin">Secure Mode</p>
+        <aside class="admin-sidebar" id="admin-sidebar">
+          <div class="sidebar-top-row">
+            <div class="sidebar-user">
+              <div class="sidebar-avatar">A</div>
+              <div class="sidebar-info">
+                <h3>Administrator</h3>
+                <p class="badge-role badge-admin">Secure Mode</p>
+              </div>
             </div>
+            <button type="button" id="btn-toggle-admin-nav" class="mobile-sidebar-toggle" onclick="const sb=document.getElementById('admin-sidebar'); if(sb){ sb.classList.toggle('mobile-nav-open'); this.setAttribute('aria-expanded', sb.classList.contains('mobile-nav-open')); }">
+              <span>☰</span>
+              <span id="mobile-admin-nav-label">Menu</span>
+            </button>
           </div>
           
           <nav class="sidebar-nav">
@@ -1218,7 +1224,7 @@
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
               </svg>
-              🧾 Bill Management
+              🧾 Bill Management &amp; Summary
               <span id="badge-pending-bills" class="badge" style="display:none; margin-left:auto; background:#ef4444; color:#fff; font-size:0.7rem; padding:0.15rem 0.45rem; border-radius:10px; font-weight:700;">0</span>
             </button>
             <button class="nav-link" type="button" onclick="openDailySummaryModal()" style="border-left: 3px solid #10b981;">
@@ -2158,12 +2164,21 @@
           <div class="panel data-panel" style="margin-bottom: 1.5rem;">
             <div class="panel-header-actions" style="flex-wrap: wrap; gap: 1rem; justify-content: space-between; align-items: center;">
               <div>
-                <h3 class="data-panel-title">🧾 Bill Management & Reimbursements</h3>
-                <p class="data-panel-subtitle">Review, verify, and approve staff submitted bills with attachments.</p>
+                <h3 class="data-panel-title">🧾 Bill Management &amp; Bill Summary</h3>
+                <p class="data-panel-subtitle">Search person-wise, site-wise, or by tenure, view complete Bill Summaries, and download bills &amp; receipts.</p>
               </div>
-              <div style="display: flex; gap: 0.5rem; align-items: center;">
-                <button type="button" id="btn-refresh-admin-bills" class="btn btn-secondary" style="font-weight: 600;">
-                  🔄 Refresh Bills
+              <div style="display: flex; gap: 0.45rem; align-items: center; flex-wrap: wrap;">
+                <button type="button" onclick="exportAdminBillsExcel()" class="btn btn-sm btn-primary" style="font-weight: 600; background: rgba(16, 185, 129, 0.22); border: 1px solid rgba(52, 211, 153, 0.5); color: #6ee7b7;">
+                  📊 Excel (.xlsx)
+                </button>
+                <button type="button" onclick="exportAdminBillsPdf()" class="btn btn-sm btn-primary" style="font-weight: 600; background: rgba(56, 189, 248, 0.22); border: 1px solid rgba(56, 189, 248, 0.5); color: #7dd3fc;">
+                  📄 PDF Report
+                </button>
+                <button type="button" onclick="exportAdminBillsCsv()" class="btn btn-sm btn-secondary" style="font-weight: 600;">
+                  📋 CSV
+                </button>
+                <button type="button" id="btn-refresh-admin-bills" class="btn btn-sm btn-secondary" style="font-weight: 600;">
+                  🔄 Refresh
                 </button>
               </div>
             </div>
@@ -2274,21 +2289,31 @@
               </div>
             </div>
 
-            <!-- Employee & Tenure Filter Bar -->
+            <!-- Person, Site & Tenure Filter Bar -->
             <div class="bill-filter-controls-bar" style="background: rgba(15, 23, 42, 0.5); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 1rem; margin-bottom: 1.25rem;">
-              <div style="display: flex; flex-wrap: wrap; gap: 0.85rem; align-items: flex-end;">
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.85rem; align-items: end;">
                 <!-- Employee Name Selector -->
-                <div style="flex: 1 1 200px; min-width: 170px;">
+                <div>
                   <label for="admin-bill-employee-select" style="display: block; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: #94a3b8; margin-bottom: 0.35rem; font-weight: 600;">
-                    👤 Employee Name
+                    👤 Person / Employee
                   </label>
                   <select id="admin-bill-employee-select" class="form-input" style="width: 100%; padding: 0.5rem 0.75rem; font-size: 0.85rem; border-radius: 8px; background: rgba(0,0,0,0.3); border: 1px solid var(--border-color); color: #fff;">
                     <option value="">All Employees</option>
                   </select>
                 </div>
 
+                <!-- Site / Branch Selector -->
+                <div>
+                  <label for="admin-bill-site-select" style="display: block; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: #94a3b8; margin-bottom: 0.35rem; font-weight: 600;">
+                    🏢 Site / Branch
+                  </label>
+                  <select id="admin-bill-site-select" class="form-input" style="width: 100%; padding: 0.5rem 0.75rem; font-size: 0.85rem; border-radius: 8px; background: rgba(0,0,0,0.3); border: 1px solid var(--border-color); color: #fff;">
+                    <option value="">All Sites</option>
+                  </select>
+                </div>
+
                 <!-- Tenure / Period Preset Selector -->
-                <div style="flex: 1 1 150px; min-width: 140px;">
+                <div>
                   <label for="admin-bill-tenure-preset" style="display: block; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: #94a3b8; margin-bottom: 0.35rem; font-weight: 600;">
                     📅 Tenure / Period
                   </label>
@@ -2297,13 +2322,23 @@
                     <option value="THIS_MONTH">This Month</option>
                     <option value="LAST_MONTH">Last Month</option>
                     <option value="LAST_3_MONTHS">Last 3 Months</option>
+                    <option value="LAST_6_MONTHS">Last 6 Months</option>
                     <option value="THIS_YEAR">This Year</option>
+                    <option value="MONTH">Selected Month</option>
                     <option value="CUSTOM">Custom Range</option>
                   </select>
                 </div>
 
+                <!-- Specific Month Picker -->
+                <div>
+                  <label for="admin-bill-month" style="display: block; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: #94a3b8; margin-bottom: 0.35rem; font-weight: 600;">
+                    📆 Select Month
+                  </label>
+                  <input type="month" id="admin-bill-month" class="form-input" style="width: 100%; padding: 0.45rem 0.6rem; font-size: 0.82rem; border-radius: 8px; background: rgba(0,0,0,0.3); border: 1px solid var(--border-color); color: #fff;">
+                </div>
+
                 <!-- Date Range From -->
-                <div style="flex: 1 1 130px; min-width: 125px;">
+                <div>
                   <label for="admin-bill-date-from" style="display: block; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: #94a3b8; margin-bottom: 0.35rem; font-weight: 600;">
                     From Date
                   </label>
@@ -2311,7 +2346,7 @@
                 </div>
 
                 <!-- Date Range To -->
-                <div style="flex: 1 1 130px; min-width: 125px;">
+                <div>
                   <label for="admin-bill-date-to" style="display: block; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: #94a3b8; margin-bottom: 0.35rem; font-weight: 600;">
                     To Date
                   </label>
@@ -2320,8 +2355,8 @@
 
                 <!-- Reset Filters Button -->
                 <div>
-                  <button type="button" id="btn-reset-bill-filters" class="btn btn-secondary btn-sm" style="padding: 0.52rem 0.85rem; font-size: 0.82rem; font-weight: 600; white-space: nowrap;" title="Reset all bill filters">
-                    ✕ Reset
+                  <button type="button" id="btn-reset-bill-filters" class="btn btn-secondary btn-sm" style="width: 100%; padding: 0.52rem 0.85rem; font-size: 0.82rem; font-weight: 600; white-space: nowrap;" title="Reset all bill filters">
+                    ✕ Reset Filters
                   </button>
                 </div>
               </div>
@@ -2348,13 +2383,85 @@
                 </button>
               </div>
 
-              <div style="min-width: 260px; flex: 1 1 260px; max-width: 400px;">
-                <input type="text" id="admin-bill-search" placeholder="Search by Bill #, Employee, Site, Date..." style="width: 100%; padding: 0.5rem 0.85rem; font-size: 0.85rem; border-radius: 8px; border: 1px solid var(--border-color); background: rgba(0,0,0,0.25); color: #fff;">
+              <div style="min-width: 220px; flex: 1 1 240px; max-width: 420px;">
+                <input type="text" id="admin-bill-search" placeholder="Search by Person, Site, Bill #, Ticket #, Date..." style="width: 100%; padding: 0.5rem 0.85rem; font-size: 0.85rem; border-radius: 8px; border: 1px solid var(--border-color); background: rgba(0,0,0,0.25); color: #fff;">
               </div>
             </div>
 
+            <!-- Live Bill Summary Panel (Category Strip + View Switcher: All Bills / Person-wise / Site-wise) -->
+            <div id="admin-bill-summary-panel" style="background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(56, 189, 248, 0.28); border-radius: 12px; padding: 0.9rem 1rem; margin-bottom: 1.1rem;">
+              <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.75rem;">
+                <div>
+                  <strong style="font-size: 0.88rem; color: #38bdf8;">📊 Live Filtered Bill Summary</strong>
+                  <span id="admin-bill-summary-meta" style="font-size: 0.78rem; color: #94a3b8; margin-left: 0.5rem;">(0 bills)</span>
+                </div>
+                <div style="display: flex; gap: 0.45rem; flex-wrap: wrap;">
+                  <button type="button" id="btn-bill-view-all" onclick="setAdminBillViewMode('ALL')" class="btn btn-sm btn-primary" style="font-size: 0.78rem; font-weight: 700;">
+                    🧾 All Bills
+                  </button>
+                  <button type="button" id="btn-bill-view-person" onclick="setAdminBillViewMode('PERSON')" class="btn btn-sm btn-secondary" style="font-size: 0.78rem; font-weight: 700;">
+                    👤 Person-wise Summary
+                  </button>
+                  <button type="button" id="btn-bill-view-site" onclick="setAdminBillViewMode('SITE')" class="btn btn-sm btn-secondary" style="font-size: 0.78rem; font-weight: 700;">
+                    🏢 Site-wise Summary
+                  </button>
+                </div>
+              </div>
+              <div id="admin-bill-cat-summary-strip" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 0.55rem;">
+                <!-- Populated by renderAdminBillsTable() -->
+              </div>
+            </div>
+
+            <!-- Person-wise Bill Summary Table -->
+            <div id="admin-bill-person-summary-wrap" class="table-container hidden" style="overflow-x: auto; margin-bottom: 1rem;">
+              <table class="data-table" id="admin-bill-person-summary-table" style="width: 100%; font-size: 0.82rem;">
+                <thead>
+                  <tr>
+                    <th>Person / Employee</th>
+                    <th style="text-align:center;">Bills</th>
+                    <th style="text-align:center;">Sites</th>
+                    <th style="text-align:right;">Transport</th>
+                    <th style="text-align:right;">Material</th>
+                    <th style="text-align:right;">Labour</th>
+                    <th style="text-align:right;">Accomm.</th>
+                    <th style="text-align:right;">Other</th>
+                    <th style="text-align:right;">Total Claimed</th>
+                    <th style="text-align:right;">Verified</th>
+                    <th style="text-align:right;">Approved</th>
+                    <th style="text-align:center;">Action</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+                <tfoot></tfoot>
+              </table>
+            </div>
+
+            <!-- Site-wise Bill Summary Table -->
+            <div id="admin-bill-site-summary-wrap" class="table-container hidden" style="overflow-x: auto; margin-bottom: 1rem;">
+              <table class="data-table" id="admin-bill-site-summary-table" style="width: 100%; font-size: 0.82rem;">
+                <thead>
+                  <tr>
+                    <th>Site / Branch Name</th>
+                    <th style="text-align:center;">Staff</th>
+                    <th style="text-align:center;">Bills</th>
+                    <th style="text-align:right;">Transport</th>
+                    <th style="text-align:right;">Material</th>
+                    <th style="text-align:right;">Labour</th>
+                    <th style="text-align:right;">Accomm.</th>
+                    <th style="text-align:right;">Other</th>
+                    <th style="text-align:right;">Total Claimed</th>
+                    <th style="text-align:right;">Verified</th>
+                    <th style="text-align:right;">Approved</th>
+                    <th style="text-align:center;">Action</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+                <tfoot></tfoot>
+              </table>
+            </div>
+
             <!-- Admin Bills Table -->
-            <div class="table-container" style="overflow-x: auto;">
+            <div id="admin-bill-all-table-wrap" class="table-container" style="overflow-x: auto;">
               <table class="data-table" id="admin-bills-table" style="width: 100%; font-size: 0.85rem;">
                 <thead>
                   <tr>
@@ -3376,8 +3483,11 @@
           </div>
         </div>
 
-        <!-- Section 5: Overall Bill Actions (Admin Rejection Option) -->
-        <div id="admin-bill-overall-actions" style="display: flex; justify-content: flex-end; gap: 0.75rem; padding: 0.5rem 0;">
+        <!-- Section 5: Overall Bill Actions (Download Voucher & Admin Rejection Option) -->
+        <div id="admin-bill-overall-actions" style="display: flex; justify-content: flex-end; gap: 0.75rem; padding: 0.5rem 0; flex-wrap: wrap;">
+          <button type="button" onclick="if(currentActiveAdminBillId) downloadSingleAdminBillPdf(currentActiveAdminBillId);" class="btn btn-primary btn-sm" style="font-weight: 600; background: rgba(56, 189, 248, 0.22); border: 1px solid rgba(56, 189, 248, 0.5); color: #7dd3fc;">
+            ⬇ Download Bill PDF
+          </button>
           <button type="button" id="btn-admin-reject-bill-submit" class="btn btn-danger btn-sm" style="font-weight: 600;">
             ✖ Reject Entire Bill
           </button>
@@ -4274,6 +4384,6 @@ This action cannot be undone.</p>
 
   <!-- Script Load -->
   <script src="store.js?v=14"></script>
-  <script src="app.js?v=288"></script>
+  <script src="app.js?v=290"></script>
 </body>
 </html>

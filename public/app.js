@@ -1561,6 +1561,12 @@ function switchView(viewName) {
 // Switch within Admin panels tabs
 async function switchAdminTab(tabId) {
   currentAdminTab = tabId;
+
+  // Auto-collapse mobile admin menu when selecting any tab
+  const adminSb = document.getElementById('admin-sidebar');
+  if (adminSb) adminSb.classList.remove('mobile-nav-open');
+  const toggleBtn = document.getElementById('btn-toggle-admin-nav');
+  if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
   
   // Highlight Sidebar Link
   document.querySelectorAll('.sidebar-nav .nav-link').forEach(btn => {
@@ -7582,10 +7588,37 @@ async function populateAdminBillEmployeeDropdown() {
   });
 }
 
+function populateAdminBillSiteDropdown() {
+  const siteSelect = document.getElementById('admin-bill-site-select');
+  if (!siteSelect) return;
+  const prevVal = siteSelect.value || '';
+  const counts = new Map();
+  (currentAdminBills || []).forEach(b => {
+    const rawSite = String(b.siteName || 'General / Unspecified Site').trim() || 'General / Unspecified Site';
+    const key = rawSite.toLowerCase();
+    if (!counts.has(key)) counts.set(key, { name: rawSite, count: 0 });
+    counts.get(key).count += 1;
+  });
+  const sortedSites = Array.from(counts.values()).sort((a, b) => a.name.localeCompare(b.name));
+  siteSelect.innerHTML = `<option value="">All Sites (${sortedSites.length})</option>`;
+  sortedSites.forEach(s => {
+    const opt = document.createElement('option');
+    opt.value = s.name;
+    opt.textContent = `${s.name} (${s.count})`;
+    if (prevVal && s.name.toLowerCase() === prevVal.toLowerCase()) opt.selected = true;
+    siteSelect.appendChild(opt);
+  });
+}
+
 function applyBillTenurePreset(preset) {
   const fromInput = document.getElementById('admin-bill-date-from');
   const toInput = document.getElementById('admin-bill-date-to');
+  const monthInput = document.getElementById('admin-bill-month');
   if (!fromInput || !toInput) return;
+
+  if (preset !== 'MONTH' && monthInput) {
+    monthInput.value = '';
+  }
 
   const now = new Date();
   const year = now.getFullYear();
@@ -7609,6 +7642,11 @@ function applyBillTenurePreset(preset) {
     toInput.value = formatYMD(lastDay);
   } else if (preset === 'LAST_3_MONTHS') {
     const firstDay = new Date(year, month - 2, 1);
+    const lastDay = new Date(year, month + 1, 0);
+    fromInput.value = formatYMD(firstDay);
+    toInput.value = formatYMD(lastDay);
+  } else if (preset === 'LAST_6_MONTHS') {
+    const firstDay = new Date(year, month - 5, 1);
     const lastDay = new Date(year, month + 1, 0);
     fromInput.value = formatYMD(firstDay);
     toInput.value = formatYMD(lastDay);
@@ -7879,12 +7917,617 @@ async function loadAdminBills() {
   try {
     const res = await API.getBills();
     currentAdminBills = (res && res.bills) ? res.bills : (Array.isArray(res) ? res : []);
+    populateAdminBillSiteDropdown();
     renderAdminBillsTable();
   } catch (err) {
     if (tbody) tbody.innerHTML = '<tr><td colspan="10" class="table-empty text-danger">Failed to load bills: ' + escapeHtml(err.message || '') + '</td></tr>';
   } finally {
     isAdminBillsLoading = false;
   }
+}
+
+let currentAdminFilteredBills = [];
+let currentAdminBillViewMode = 'ALL'; // 'ALL' | 'PERSON' | 'SITE'
+
+function getAdminBillCatClaimed(bill, catKey) {
+  if (bill && bill.categories && bill.categories[catKey] && bill.categories[catKey].claimedAmount !== undefined && bill.categories[catKey].claimedAmount !== null) {
+    return Number(bill.categories[catKey].claimedAmount) || 0;
+  }
+  return Number((bill && bill[catKey + 'Expense']) || 0);
+}
+
+function setAdminBillViewMode(mode) {
+  currentAdminBillViewMode = mode || 'ALL';
+  const allWrap = document.getElementById('admin-bill-all-table-wrap');
+  const personWrap = document.getElementById('admin-bill-person-summary-wrap');
+  const siteWrap = document.getElementById('admin-bill-site-summary-wrap');
+
+  const btnAll = document.getElementById('btn-bill-view-all');
+  const btnPerson = document.getElementById('btn-bill-view-person');
+  const btnSite = document.getElementById('btn-bill-view-site');
+
+  if (allWrap) allWrap.classList.toggle('hidden', currentAdminBillViewMode !== 'ALL');
+  if (personWrap) personWrap.classList.toggle('hidden', currentAdminBillViewMode !== 'PERSON');
+  if (siteWrap) siteWrap.classList.toggle('hidden', currentAdminBillViewMode !== 'SITE');
+
+  [
+    [btnAll, 'ALL'],
+    [btnPerson, 'PERSON'],
+    [btnSite, 'SITE']
+  ].forEach(([btn, key]) => {
+    if (!btn) return;
+    if (currentAdminBillViewMode === key) {
+      btn.classList.add('btn-primary');
+      btn.classList.remove('btn-secondary');
+    } else {
+      btn.classList.remove('btn-primary');
+      btn.classList.add('btn-secondary');
+    }
+  });
+}
+
+function filterAdminBillsByPerson(empId, empName) {
+  const empSelect = document.getElementById('admin-bill-employee-select');
+  if (empSelect) {
+    let matched = false;
+    for (const opt of empSelect.options) {
+      if ((empId && opt.value === empId) || (empName && opt.textContent.toLowerCase().startsWith(empName.toLowerCase()))) {
+        empSelect.value = opt.value;
+        matched = true;
+        break;
+      }
+    }
+    if (!matched && empName) {
+      const searchEl = document.getElementById('admin-bill-search');
+      if (searchEl) searchEl.value = empName;
+    }
+  }
+  setAdminBillViewMode('ALL');
+  renderAdminBillsTable();
+}
+
+function filterAdminBillsBySite(siteName) {
+  const siteSelect = document.getElementById('admin-bill-site-select');
+  if (siteSelect && siteName) {
+    for (const opt of siteSelect.options) {
+      if (opt.value.toLowerCase() === siteName.toLowerCase()) {
+        siteSelect.value = opt.value;
+        break;
+      }
+    }
+  }
+  setAdminBillViewMode('ALL');
+  renderAdminBillsTable();
+}
+
+function computeAdminBillSummaries(billsList) {
+  const totals = {
+    transportation: 0,
+    material: 0,
+    labour: 0,
+    accommodation: 0,
+    other: 0,
+    totalClaimed: 0,
+    totalVerified: 0,
+    totalApproved: 0
+  };
+  const personMap = new Map();
+  const siteMap = new Map();
+
+  (billsList || []).forEach(b => {
+    const trp = getAdminBillCatClaimed(b, 'transportation');
+    const mat = getAdminBillCatClaimed(b, 'material');
+    const lab = getAdminBillCatClaimed(b, 'labour');
+    const acc = getAdminBillCatClaimed(b, 'accommodation');
+    const oth = getAdminBillCatClaimed(b, 'other');
+    const claimed = Number(b.totalClaimedAmount || 0);
+    const verified = Number(b.totalVerifiedAmount !== null && b.totalVerifiedAmount !== undefined ? b.totalVerifiedAmount : (b.verifiedAmount || 0));
+    const approved = Number(b.totalApprovedAmount !== null && b.totalApprovedAmount !== undefined ? b.totalApprovedAmount : (b.approvedAmount || 0));
+
+    totals.transportation += trp;
+    totals.material += mat;
+    totals.labour += lab;
+    totals.accommodation += acc;
+    totals.other += oth;
+    totals.totalClaimed += claimed;
+    totals.totalVerified += verified;
+    totals.totalApproved += approved;
+
+    const empName = String(b.employeeName || 'Unknown Staff').trim() || 'Unknown Staff';
+    const empId = String(b.employeeId || '').trim();
+    const pKey = (empId || empName).toLowerCase();
+    if (!personMap.has(pKey)) {
+      personMap.set(pKey, {
+        employeeId: empId,
+        employeeName: empName,
+        billsCount: 0,
+        sites: new Set(),
+        transportation: 0,
+        material: 0,
+        labour: 0,
+        accommodation: 0,
+        other: 0,
+        totalClaimed: 0,
+        totalVerified: 0,
+        totalApproved: 0
+      });
+    }
+    const pRow = personMap.get(pKey);
+    pRow.billsCount += 1;
+    if (b.siteName && b.siteName !== '—') pRow.sites.add(String(b.siteName).trim());
+    pRow.transportation += trp;
+    pRow.material += mat;
+    pRow.labour += lab;
+    pRow.accommodation += acc;
+    pRow.other += oth;
+    pRow.totalClaimed += claimed;
+    pRow.totalVerified += verified;
+    pRow.totalApproved += approved;
+
+    const siteName = String(b.siteName || 'General / Unspecified Site').trim() || 'General / Unspecified Site';
+    const sKey = siteName.toLowerCase();
+    if (!siteMap.has(sKey)) {
+      siteMap.set(sKey, {
+        siteName,
+        clientName: b.clientName || '',
+        billsCount: 0,
+        staff: new Set(),
+        transportation: 0,
+        material: 0,
+        labour: 0,
+        accommodation: 0,
+        other: 0,
+        totalClaimed: 0,
+        totalVerified: 0,
+        totalApproved: 0
+      });
+    }
+    const sRow = siteMap.get(sKey);
+    sRow.billsCount += 1;
+    if (!sRow.clientName && b.clientName) sRow.clientName = b.clientName;
+    if (b.employeeName) sRow.staff.add(String(b.employeeName).trim());
+    sRow.transportation += trp;
+    sRow.material += mat;
+    sRow.labour += lab;
+    sRow.accommodation += acc;
+    sRow.other += oth;
+    sRow.totalClaimed += claimed;
+    sRow.totalVerified += verified;
+    sRow.totalApproved += approved;
+  });
+
+  const personRows = Array.from(personMap.values())
+    .map(r => ({ ...r, sitesCount: r.sites.size, sitesList: Array.from(r.sites).join(', ') }))
+    .sort((a, b) => b.totalClaimed - a.totalClaimed);
+
+  const siteRows = Array.from(siteMap.values())
+    .map(r => ({ ...r, staffCount: r.staff.size, staffList: Array.from(r.staff).join(', ') }))
+    .sort((a, b) => b.totalClaimed - a.totalClaimed);
+
+  return { totals, personRows, siteRows };
+}
+
+function renderAdminBillSummaryPanels(billsList) {
+  const { totals, personRows, siteRows } = computeAdminBillSummaries(billsList);
+
+  const metaEl = document.getElementById('admin-bill-summary-meta');
+  if (metaEl) {
+    metaEl.innerText = `(${billsList.length} bills · ${personRows.length} staff · ${siteRows.length} sites)`;
+  }
+
+  const btnAll = document.getElementById('btn-bill-view-all');
+  const btnPerson = document.getElementById('btn-bill-view-person');
+  const btnSite = document.getElementById('btn-bill-view-site');
+  if (btnAll) btnAll.innerText = `🧾 All Bills (${billsList.length})`;
+  if (btnPerson) btnPerson.innerText = `👤 Person-wise Summary (${personRows.length})`;
+  if (btnSite) btnSite.innerText = `🏢 Site-wise Summary (${siteRows.length})`;
+
+  const stripEl = document.getElementById('admin-bill-cat-summary-strip');
+  if (stripEl) {
+    const items = [
+      { label: '🚗 Transportation', val: totals.transportation, color: '#38bdf8' },
+      { label: '🧱 Material', val: totals.material, color: '#a78bfa' },
+      { label: '👷 Labour', val: totals.labour, color: '#fbbf24' },
+      { label: '🏨 Accommodation', val: totals.accommodation, color: '#34d399' },
+      { label: '📦 Other', val: totals.other, color: '#f472b6' },
+      { label: '💰 Filtered Claimed', val: totals.totalClaimed, color: '#4ade80', sub: `Approved: Rs. ${Math.round(totals.totalApproved).toLocaleString()}` }
+    ];
+    stripEl.innerHTML = items.map(it => `
+      <div style="padding:0.55rem 0.7rem; border-radius:8px; background:rgba(2,6,23,0.55); border:1px solid rgba(255,255,255,0.08);">
+        <div style="font-size:0.7rem; font-weight:700; color:#94a3b8;">${it.label}</div>
+        <div style="font-size:0.95rem; font-weight:800; color:${it.color}; margin-top:2px;">Rs. ${Math.round(it.val).toLocaleString()}</div>
+        ${it.sub ? `<div style="font-size:0.68rem; color:#86efac;">${it.sub}</div>` : ''}
+      </div>
+    `).join('');
+  }
+
+  // Render Person-wise Summary Table
+  const pTbody = document.querySelector('#admin-bill-person-summary-table tbody');
+  const pTfoot = document.querySelector('#admin-bill-person-summary-table tfoot');
+  if (pTbody) {
+    if (!personRows.length) {
+      pTbody.innerHTML = '<tr><td colspan="12" class="table-empty">No person-wise bill summary for active filters.</td></tr>';
+      if (pTfoot) pTfoot.innerHTML = '';
+    } else {
+      pTbody.innerHTML = personRows.map(p => `
+        <tr>
+          <td>
+            <strong style="color:#f8fafc;">${escapeHtml(p.employeeName)}</strong>
+            ${p.sitesList ? `<div style="font-size:0.72rem; color:#94a3b8; max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHtml(p.sitesList)}">Sites: ${escapeHtml(p.sitesList)}</div>` : ''}
+          </td>
+          <td style="text-align:center; font-weight:700; color:#38bdf8;">${p.billsCount}</td>
+          <td style="text-align:center;">${p.sitesCount}</td>
+          <td style="text-align:right;">Rs. ${Math.round(p.transportation).toLocaleString()}</td>
+          <td style="text-align:right;">Rs. ${Math.round(p.material).toLocaleString()}</td>
+          <td style="text-align:right;">Rs. ${Math.round(p.labour).toLocaleString()}</td>
+          <td style="text-align:right;">Rs. ${Math.round(p.accommodation).toLocaleString()}</td>
+          <td style="text-align:right;">Rs. ${Math.round(p.other).toLocaleString()}</td>
+          <td style="text-align:right; font-weight:800; color:#fff;">Rs. ${Math.round(p.totalClaimed).toLocaleString()}</td>
+          <td style="text-align:right; font-weight:700; color:#60a5fa;">Rs. ${Math.round(p.totalVerified).toLocaleString()}</td>
+          <td style="text-align:right; font-weight:800; color:#4ade80;">Rs. ${Math.round(p.totalApproved).toLocaleString()}</td>
+          <td style="text-align:center;">
+            <button type="button" class="btn btn-sm btn-primary" onclick="filterAdminBillsByPerson('${escapeHtml(p.employeeId)}', '${escapeHtml(p.employeeName)}')" style="font-size:0.74rem; padding:0.25rem 0.6rem;">View Bills</button>
+          </td>
+        </tr>
+      `).join('');
+      if (pTfoot) {
+        pTfoot.innerHTML = `
+          <tr style="background:rgba(56,189,248,0.1); font-weight:800; border-top:2px solid rgba(56,189,248,0.35);">
+            <td style="color:#38bdf8;">GRAND TOTAL (${personRows.length} Staff)</td>
+            <td style="text-align:center;">${billsList.length}</td>
+            <td style="text-align:center;">${siteRows.length}</td>
+            <td style="text-align:right;">Rs. ${Math.round(totals.transportation).toLocaleString()}</td>
+            <td style="text-align:right;">Rs. ${Math.round(totals.material).toLocaleString()}</td>
+            <td style="text-align:right;">Rs. ${Math.round(totals.labour).toLocaleString()}</td>
+            <td style="text-align:right;">Rs. ${Math.round(totals.accommodation).toLocaleString()}</td>
+            <td style="text-align:right;">Rs. ${Math.round(totals.other).toLocaleString()}</td>
+            <td style="text-align:right; color:#fff;">Rs. ${Math.round(totals.totalClaimed).toLocaleString()}</td>
+            <td style="text-align:right; color:#60a5fa;">Rs. ${Math.round(totals.totalVerified).toLocaleString()}</td>
+            <td style="text-align:right; color:#4ade80;">Rs. ${Math.round(totals.totalApproved).toLocaleString()}</td>
+            <td></td>
+          </tr>
+        `;
+      }
+    }
+  }
+
+  // Render Site-wise Summary Table
+  const sTbody = document.querySelector('#admin-bill-site-summary-table tbody');
+  const sTfoot = document.querySelector('#admin-bill-site-summary-table tfoot');
+  if (sTbody) {
+    if (!siteRows.length) {
+      sTbody.innerHTML = '<tr><td colspan="12" class="table-empty">No site-wise bill summary for active filters.</td></tr>';
+      if (sTfoot) sTfoot.innerHTML = '';
+    } else {
+      sTbody.innerHTML = siteRows.map(s => `
+        <tr>
+          <td>
+            <strong style="color:#f8fafc;">${escapeHtml(s.siteName)}</strong>
+            <div style="font-size:0.72rem; color:#94a3b8; max-width:230px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHtml(s.staffList)}">${s.clientName ? escapeHtml(s.clientName) + ' · ' : ''}Staff: ${escapeHtml(s.staffList || '—')}</div>
+          </td>
+          <td style="text-align:center;">${s.staffCount}</td>
+          <td style="text-align:center; font-weight:700; color:#34d399;">${s.billsCount}</td>
+          <td style="text-align:right;">Rs. ${Math.round(s.transportation).toLocaleString()}</td>
+          <td style="text-align:right;">Rs. ${Math.round(s.material).toLocaleString()}</td>
+          <td style="text-align:right;">Rs. ${Math.round(s.labour).toLocaleString()}</td>
+          <td style="text-align:right;">Rs. ${Math.round(s.accommodation).toLocaleString()}</td>
+          <td style="text-align:right;">Rs. ${Math.round(s.other).toLocaleString()}</td>
+          <td style="text-align:right; font-weight:800; color:#fff;">Rs. ${Math.round(s.totalClaimed).toLocaleString()}</td>
+          <td style="text-align:right; font-weight:700; color:#60a5fa;">Rs. ${Math.round(s.totalVerified).toLocaleString()}</td>
+          <td style="text-align:right; font-weight:800; color:#4ade80;">Rs. ${Math.round(s.totalApproved).toLocaleString()}</td>
+          <td style="text-align:center;">
+            <button type="button" class="btn btn-sm btn-primary" onclick="filterAdminBillsBySite('${escapeHtml(s.siteName)}')" style="font-size:0.74rem; padding:0.25rem 0.6rem; background:rgba(16,185,129,0.22); border:1px solid rgba(52,211,153,0.5); color:#6ee7b7;">View Site Bills</button>
+          </td>
+        </tr>
+      `).join('');
+      if (sTfoot) {
+        sTfoot.innerHTML = `
+          <tr style="background:rgba(16,185,129,0.1); font-weight:800; border-top:2px solid rgba(52,211,153,0.35);">
+            <td style="color:#34d399;">GRAND TOTAL (${siteRows.length} Sites)</td>
+            <td style="text-align:center;">${personRows.length}</td>
+            <td style="text-align:center;">${billsList.length}</td>
+            <td style="text-align:right;">Rs. ${Math.round(totals.transportation).toLocaleString()}</td>
+            <td style="text-align:right;">Rs. ${Math.round(totals.material).toLocaleString()}</td>
+            <td style="text-align:right;">Rs. ${Math.round(totals.labour).toLocaleString()}</td>
+            <td style="text-align:right;">Rs. ${Math.round(totals.accommodation).toLocaleString()}</td>
+            <td style="text-align:right;">Rs. ${Math.round(totals.other).toLocaleString()}</td>
+            <td style="text-align:right; color:#fff;">Rs. ${Math.round(totals.totalClaimed).toLocaleString()}</td>
+            <td style="text-align:right; color:#60a5fa;">Rs. ${Math.round(totals.totalVerified).toLocaleString()}</td>
+            <td style="text-align:right; color:#4ade80;">Rs. ${Math.round(totals.totalApproved).toLocaleString()}</td>
+            <td></td>
+          </tr>
+        `;
+      }
+    }
+  }
+}
+
+async function downloadAdminBillAttachment(billId, idx) {
+  let bill = (currentAdminBills || []).find(b => String(b.id) === String(billId));
+  let att = bill && Array.isArray(bill.attachments) ? bill.attachments[idx] : null;
+  if (!att || !att.dataUrl) {
+    try {
+      const res = await API.getBillById(billId);
+      if (res && res.bill && Array.isArray(res.bill.attachments)) {
+        bill = res.bill;
+        att = res.bill.attachments[idx];
+      }
+    } catch (e) {}
+  }
+  if (!att || !att.dataUrl) {
+    showToast('Receipt file binary is not available on this bill.', 'warning');
+    return;
+  }
+  const ext = (att.type === 'application/pdf' || att.isPdf) ? '.pdf' : '.jpg';
+  let fileName = String(att.name || `${(bill && bill.billNumber) || 'Bill'}_Receipt_${idx + 1}`).replace(/[^\w.\- ()]/g, '_');
+  if (!/\.[a-z0-9]{2,5}$/i.test(fileName)) fileName += ext;
+
+  const a = document.createElement('a');
+  a.href = att.dataUrl;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+function getActiveAdminBillFilterSlug() {
+  const empText = document.getElementById('admin-bill-employee-select')?.selectedOptions?.[0]?.textContent || 'All_Staff';
+  const siteVal = document.getElementById('admin-bill-site-select')?.value || 'All_Sites';
+  const monthVal = document.getElementById('admin-bill-month')?.value || '';
+  const presetVal = document.getElementById('admin-bill-tenure-preset')?.value || 'ALL';
+  const clean = s => String(s || '').replace(/\s*\(.*?\)\s*$/, '').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'All';
+  return `${clean(empText)}_${clean(siteVal)}_${clean(monthVal || presetVal)}`;
+}
+
+function exportAdminBillsCsv() {
+  const list = currentAdminFilteredBills || [];
+  if (!list.length) {
+    showToast('No bills match current filters to export.', 'warning');
+    return;
+  }
+  const { totals } = computeAdminBillSummaries(list);
+  const headers = [
+    'Bill Number', 'Date', 'Employee', 'Site / Branch', 'Client', 'Ticket #',
+    'Transportation (Rs.)', 'Material (Rs.)', 'Labour (Rs.)', 'Accommodation (Rs.)', 'Other (Rs.)',
+    'Total Claimed (Rs.)', 'Total Verified (Rs.)', 'Total Approved (Rs.)', 'Status', 'Description'
+  ];
+  const escCsv = v => `"${String(v === null || v === undefined ? '' : v).replace(/"/g, '""')}"`;
+  const lines = [headers.map(escCsv).join(',')];
+  list.forEach(b => {
+    const ver = b.totalVerifiedAmount !== null && b.totalVerifiedAmount !== undefined ? b.totalVerifiedAmount : (b.verifiedAmount || 0);
+    const app = b.totalApprovedAmount !== null && b.totalApprovedAmount !== undefined ? b.totalApprovedAmount : (b.approvedAmount || 0);
+    lines.push([
+      b.billNumber || b.id,
+      b.billDate || b.date || '',
+      b.employeeName || '',
+      b.siteName || '',
+      b.clientName || '',
+      b.externalTicketSerialNo || '',
+      getAdminBillCatClaimed(b, 'transportation'),
+      getAdminBillCatClaimed(b, 'material'),
+      getAdminBillCatClaimed(b, 'labour'),
+      getAdminBillCatClaimed(b, 'accommodation'),
+      getAdminBillCatClaimed(b, 'other'),
+      Number(b.totalClaimedAmount || 0),
+      Number(ver || 0),
+      Number(app || 0),
+      b.status || '',
+      b.description || ''
+    ].map(escCsv).join(','));
+  });
+  lines.push([
+    'GRAND TOTAL', `${list.length} Bills`, '', '', '', '',
+    totals.transportation, totals.material, totals.labour, totals.accommodation, totals.other,
+    totals.totalClaimed, totals.totalVerified, totals.totalApproved, '', ''
+  ].map(escCsv).join(','));
+
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Bills_Summary_${getActiveAdminBillFilterSlug()}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+async function exportAdminBillsExcel() {
+  const list = currentAdminFilteredBills || [];
+  if (!list.length) {
+    showToast('No bills match current filters to download.', 'warning');
+    return;
+  }
+  if (!window.ExcelJS) {
+    exportAdminBillsCsv();
+    return;
+  }
+  try {
+    const { totals, personRows, siteRows } = computeAdminBillSummaries(list);
+    const wb = new window.ExcelJS.Workbook();
+    wb.creator = 'Fast Engineering Solutions';
+
+    const styleHeader = (row) => {
+      row.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+    };
+
+    // Sheet 1: Detailed Bills
+    const ws1 = wb.addWorksheet('All_Bills');
+    ws1.addRow(['Bill #', 'Date', 'Employee', 'Site / Branch', 'Client', 'Ticket #', 'Transport (Rs.)', 'Material (Rs.)', 'Labour (Rs.)', 'Accomm. (Rs.)', 'Other (Rs.)', 'Total Claimed (Rs.)', 'Verified (Rs.)', 'Approved (Rs.)', 'Status', 'Description']);
+    styleHeader(ws1.getRow(1));
+    list.forEach(b => {
+      const ver = b.totalVerifiedAmount !== null && b.totalVerifiedAmount !== undefined ? b.totalVerifiedAmount : (b.verifiedAmount || 0);
+      const app = b.totalApprovedAmount !== null && b.totalApprovedAmount !== undefined ? b.totalApprovedAmount : (b.approvedAmount || 0);
+      ws1.addRow([
+        b.billNumber || b.id, b.billDate || b.date || '', b.employeeName || '', b.siteName || '', b.clientName || '', b.externalTicketSerialNo || '',
+        getAdminBillCatClaimed(b, 'transportation'), getAdminBillCatClaimed(b, 'material'), getAdminBillCatClaimed(b, 'labour'),
+        getAdminBillCatClaimed(b, 'accommodation'), getAdminBillCatClaimed(b, 'other'),
+        Number(b.totalClaimedAmount || 0), Number(ver || 0), Number(app || 0), b.status || '', b.description || ''
+      ]);
+    });
+    const totRow1 = ws1.addRow([
+      'GRAND TOTAL', `${list.length} Bills`, '', '', '', '',
+      totals.transportation, totals.material, totals.labour, totals.accommodation, totals.other,
+      totals.totalClaimed, totals.totalVerified, totals.totalApproved, '', ''
+    ]);
+    totRow1.font = { bold: true };
+
+    // Sheet 2: Person-wise Bill Summary
+    const ws2 = wb.addWorksheet('Person_Wise_Summary');
+    ws2.addRow(['Employee Name', 'Bills Count', 'Sites Count', 'Transport (Rs.)', 'Material (Rs.)', 'Labour (Rs.)', 'Accomm. (Rs.)', 'Other (Rs.)', 'Total Claimed (Rs.)', 'Verified (Rs.)', 'Approved (Rs.)']);
+    styleHeader(ws2.getRow(1));
+    personRows.forEach(p => {
+      ws2.addRow([p.employeeName, p.billsCount, p.sitesCount, p.transportation, p.material, p.labour, p.accommodation, p.other, p.totalClaimed, p.totalVerified, p.totalApproved]);
+    });
+    ws2.addRow(['GRAND TOTAL', list.length, siteRows.length, totals.transportation, totals.material, totals.labour, totals.accommodation, totals.other, totals.totalClaimed, totals.totalVerified, totals.totalApproved]).font = { bold: true };
+
+    // Sheet 3: Site-wise Bill Summary
+    const ws3 = wb.addWorksheet('Site_Wise_Summary');
+    ws3.addRow(['Site / Branch', 'Client', 'Staff Count', 'Bills Count', 'Transport (Rs.)', 'Material (Rs.)', 'Labour (Rs.)', 'Accomm. (Rs.)', 'Other (Rs.)', 'Total Claimed (Rs.)', 'Verified (Rs.)', 'Approved (Rs.)']);
+    styleHeader(ws3.getRow(1));
+    siteRows.forEach(s => {
+      ws3.addRow([s.siteName, s.clientName || '—', s.staffCount, s.billsCount, s.transportation, s.material, s.labour, s.accommodation, s.other, s.totalClaimed, s.totalVerified, s.totalApproved]);
+    });
+    ws3.addRow(['GRAND TOTAL', '', personRows.length, list.length, totals.transportation, totals.material, totals.labour, totals.accommodation, totals.other, totals.totalClaimed, totals.totalVerified, totals.totalApproved]).font = { bold: true };
+
+    [ws1, ws2, ws3].forEach(ws => {
+      ws.columns.forEach(col => { col.width = 18; });
+    });
+
+    const buffer = await wb.xlsx.writeBuffer();
+    const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Bills_And_Summary_${getActiveAdminBillFilterSlug()}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    showToast('Downloaded Excel workbook with All Bills, Person-wise & Site-wise Summary!', 'success');
+  } catch (err) {
+    showToast('Excel generation error: ' + (err.message || ''), 'error');
+  }
+}
+
+async function exportAdminBillsPdf() {
+  const list = currentAdminFilteredBills || [];
+  if (!list.length) {
+    showToast('No bills match current filters to download.', 'warning');
+    return;
+  }
+  if (!window.html2pdf) {
+    window.print();
+    return;
+  }
+  const { totals, personRows, siteRows } = computeAdminBillSummaries(list);
+  const empLabel = document.getElementById('admin-bill-employee-select')?.selectedOptions?.[0]?.textContent || 'All Employees';
+  const siteLabel = document.getElementById('admin-bill-site-select')?.value || 'All Sites';
+  const fromVal = document.getElementById('admin-bill-date-from')?.value || '';
+  const toVal = document.getElementById('admin-bill-date-to')?.value || '';
+  const tenureTxt = (fromVal || toVal) ? `${fromVal || 'Start'} to ${toVal || 'Present'}` : 'All Time';
+
+  const container = document.createElement('div');
+  container.style.cssText = 'padding:18px; font-family:Inter,Arial,sans-serif; color:#0f172a; background:#ffffff; font-size:11px;';
+  container.innerHTML = `
+    <div style="border-bottom:2px solid #0284c7; padding-bottom:10px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:flex-start;">
+      <div>
+        <h2 style="margin:0; font-size:17px; color:#0f172a;">FAST ENGINEERING SOLUTIONS — BILL MANAGEMENT &amp; BILL SUMMARY</h2>
+        <div style="margin-top:4px; color:#475569; font-size:11px;">Person: <strong>${escapeHtml(empLabel)}</strong> | Site: <strong>${escapeHtml(siteLabel)}</strong> | Tenure: <strong>${escapeHtml(tenureTxt)}</strong> | Status: <strong>${escapeHtml(currentAdminBillFilter)}</strong></div>
+      </div>
+      <div style="text-align:right; font-size:10px; color:#64748b;">Generated: ${new Date().toLocaleString()}</div>
+    </div>
+    <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-bottom:14px;">
+      <div style="padding:8px; border:1px solid #cbd5e1; border-radius:6px;"><strong>Total Bills:</strong><div style="font-size:14px; font-weight:700;">${list.length}</div></div>
+      <div style="padding:8px; border:1px solid #cbd5e1; border-radius:6px;"><strong>Total Claimed:</strong><div style="font-size:14px; font-weight:700;">Rs. ${Math.round(totals.totalClaimed).toLocaleString()}</div></div>
+      <div style="padding:8px; border:1px solid #cbd5e1; border-radius:6px;"><strong>Total Verified:</strong><div style="font-size:14px; font-weight:700; color:#2563eb;">Rs. ${Math.round(totals.totalVerified).toLocaleString()}</div></div>
+      <div style="padding:8px; border:1px solid #cbd5e1; border-radius:6px;"><strong>Total Approved:</strong><div style="font-size:14px; font-weight:700; color:#15803d;">Rs. ${Math.round(totals.totalApproved).toLocaleString()}</div></div>
+    </div>
+    <h3 style="font-size:13px; margin:12px 0 6px; color:#0369a1;">1. Person-wise Bill Summary</h3>
+    <table style="width:100%; border-collapse:collapse; margin-bottom:14px; font-size:10px;">
+      <thead><tr style="background:#0f172a; color:#fff;"><th style="padding:5px; text-align:left;">Employee</th><th style="padding:5px;">Bills</th><th style="padding:5px;">Sites</th><th style="padding:5px; text-align:right;">Transport</th><th style="padding:5px; text-align:right;">Material</th><th style="padding:5px; text-align:right;">Labour</th><th style="padding:5px; text-align:right;">Accomm.</th><th style="padding:5px; text-align:right;">Other</th><th style="padding:5px; text-align:right;">Claimed</th><th style="padding:5px; text-align:right;">Approved</th></tr></thead>
+      <tbody>${personRows.map(p => `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:4px 5px; font-weight:600;">${escapeHtml(p.employeeName)}</td><td style="padding:4px; text-align:center;">${p.billsCount}</td><td style="padding:4px; text-align:center;">${p.sitesCount}</td><td style="padding:4px; text-align:right;">${Math.round(p.transportation).toLocaleString()}</td><td style="padding:4px; text-align:right;">${Math.round(p.material).toLocaleString()}</td><td style="padding:4px; text-align:right;">${Math.round(p.labour).toLocaleString()}</td><td style="padding:4px; text-align:right;">${Math.round(p.accommodation).toLocaleString()}</td><td style="padding:4px; text-align:right;">${Math.round(p.other).toLocaleString()}</td><td style="padding:4px; text-align:right; font-weight:700;">${Math.round(p.totalClaimed).toLocaleString()}</td><td style="padding:4px; text-align:right; font-weight:700; color:#15803d;">${Math.round(p.totalApproved).toLocaleString()}</td></tr>`).join('')}</tbody>
+    </table>
+    <h3 style="font-size:13px; margin:12px 0 6px; color:#047857;">2. Site-wise Bill Summary</h3>
+    <table style="width:100%; border-collapse:collapse; margin-bottom:14px; font-size:10px;">
+      <thead><tr style="background:#0f172a; color:#fff;"><th style="padding:5px; text-align:left;">Site / Branch</th><th style="padding:5px;">Staff</th><th style="padding:5px;">Bills</th><th style="padding:5px; text-align:right;">Transport</th><th style="padding:5px; text-align:right;">Material</th><th style="padding:5px; text-align:right;">Labour</th><th style="padding:5px; text-align:right;">Accomm.</th><th style="padding:5px; text-align:right;">Other</th><th style="padding:5px; text-align:right;">Claimed</th><th style="padding:5px; text-align:right;">Approved</th></tr></thead>
+      <tbody>${siteRows.map(s => `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:4px 5px; font-weight:600;">${escapeHtml(s.siteName)}</td><td style="padding:4px; text-align:center;">${s.staffCount}</td><td style="padding:4px; text-align:center;">${s.billsCount}</td><td style="padding:4px; text-align:right;">${Math.round(s.transportation).toLocaleString()}</td><td style="padding:4px; text-align:right;">${Math.round(s.material).toLocaleString()}</td><td style="padding:4px; text-align:right;">${Math.round(s.labour).toLocaleString()}</td><td style="padding:4px; text-align:right;">${Math.round(s.accommodation).toLocaleString()}</td><td style="padding:4px; text-align:right;">${Math.round(s.other).toLocaleString()}</td><td style="padding:4px; text-align:right; font-weight:700;">${Math.round(s.totalClaimed).toLocaleString()}</td><td style="padding:4px; text-align:right; font-weight:700; color:#15803d;">${Math.round(s.totalApproved).toLocaleString()}</td></tr>`).join('')}</tbody>
+    </table>
+    <h3 style="font-size:13px; margin:12px 0 6px; color:#0f172a;">3. Detailed Bills Register (${list.length})</h3>
+    <table style="width:100%; border-collapse:collapse; font-size:10px;">
+      <thead><tr style="background:#0f172a; color:#fff;"><th style="padding:5px; text-align:left;">Bill #</th><th style="padding:5px; text-align:left;">Date</th><th style="padding:5px; text-align:left;">Employee</th><th style="padding:5px; text-align:left;">Site / Branch</th><th style="padding:5px; text-align:right;">Claimed</th><th style="padding:5px; text-align:right;">Verified</th><th style="padding:5px; text-align:right;">Approved</th><th style="padding:5px;">Status</th></tr></thead>
+      <tbody>${list.map(b => {
+        const ver = b.totalVerifiedAmount !== null && b.totalVerifiedAmount !== undefined ? b.totalVerifiedAmount : (b.verifiedAmount || 0);
+        const app = b.totalApprovedAmount !== null && b.totalApprovedAmount !== undefined ? b.totalApprovedAmount : (b.approvedAmount || 0);
+        return `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:4px 5px; font-weight:600;">${escapeHtml(b.billNumber || b.id)}</td><td style="padding:4px 5px;">${escapeHtml(b.billDate || b.date || '')}</td><td style="padding:4px 5px;">${escapeHtml(b.employeeName || '')}</td><td style="padding:4px 5px;">${escapeHtml(b.siteName || '')}</td><td style="padding:4px 5px; text-align:right;">Rs. ${Number(b.totalClaimedAmount || 0).toLocaleString()}</td><td style="padding:4px 5px; text-align:right;">Rs. ${Number(ver || 0).toLocaleString()}</td><td style="padding:4px 5px; text-align:right; font-weight:700;">Rs. ${Number(app || 0).toLocaleString()}</td><td style="padding:4px 5px; text-align:center;">${escapeHtml(b.status || '')}</td></tr>`;
+      }).join('')}</tbody>
+    </table>
+  `;
+  await window.html2pdf().set({
+    margin: 8,
+    filename: `Bills_And_Summary_${getActiveAdminBillFilterSlug()}.pdf`,
+    image: { type: 'jpeg', quality: 0.96 },
+    html2canvas: { scale: 2 },
+    jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' }
+  }).from(container).save();
+}
+
+async function downloadSingleAdminBillPdf(billId) {
+  let bill = (currentAdminBills || []).find(b => String(b.id) === String(billId));
+  if (!bill || !bill.categories) {
+    try {
+      const res = await API.getBillById(billId);
+      if (res && res.bill) bill = res.bill;
+    } catch (e) {}
+  }
+  if (!bill) {
+    showToast('Unable to load bill for PDF voucher.', 'error');
+    return;
+  }
+  if (!window.html2pdf) {
+    window.print();
+    return;
+  }
+  const cats = BILL_EXPENSE_CATEGORIES_CLIENT.map(c => {
+    const cat = (bill.categories && bill.categories[c.key]) || { name: c.label, claimedAmount: getAdminBillCatClaimed(bill, c.key) };
+    const claimed = Number(cat.claimedAmount || 0);
+    const ver = cat.verifiedAmount !== null && cat.verifiedAmount !== undefined ? `Rs. ${Number(cat.verifiedAmount).toLocaleString()}` : (claimed === 0 ? '—' : 'Pending');
+    const app = cat.approvedAmount !== null && cat.approvedAmount !== undefined ? `Rs. ${Number(cat.approvedAmount).toLocaleString()}` : '—';
+    return `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:6px 8px; font-weight:600;">${escapeHtml(cat.name || c.label)}</td><td style="padding:6px 8px; text-align:right;">Rs. ${claimed.toLocaleString()}</td><td style="padding:6px 8px; text-align:right;">${ver}</td><td style="padding:6px 8px; text-align:right; font-weight:700; color:#15803d;">${app}</td><td style="padding:6px 8px;">${escapeHtml(cat.status || 'SUBMITTED')}</td></tr>`;
+  }).join('');
+
+  const verTot = bill.totalVerifiedAmount !== null && bill.totalVerifiedAmount !== undefined ? bill.totalVerifiedAmount : (bill.verifiedAmount || 0);
+  const appTot = bill.totalApprovedAmount !== null && bill.totalApprovedAmount !== undefined ? bill.totalApprovedAmount : (bill.approvedAmount || 0);
+  const container = document.createElement('div');
+  container.style.cssText = 'padding:22px; font-family:Inter,Arial,sans-serif; color:#0f172a; background:#ffffff; font-size:12px;';
+  container.innerHTML = `
+    <div style="border-bottom:2px solid #0284c7; padding-bottom:10px; margin-bottom:14px;">
+      <h2 style="margin:0; font-size:18px; color:#0f172a;">EXPENSE BILL VOUCHER — ${escapeHtml(bill.billNumber || bill.id)}</h2>
+      <div style="margin-top:4px; color:#475569;">Fast Engineering Solutions • Status: <strong>${escapeHtml(bill.status || 'SUBMITTED')}</strong></div>
+    </div>
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:14px; background:#f8fafc; padding:10px; border:1px solid #cbd5e1; border-radius:6px;">
+      <div><strong>Employee:</strong> ${escapeHtml(bill.employeeName || '—')} (${escapeHtml(bill.employeeId || '—')})</div>
+      <div><strong>Site / Branch:</strong> ${escapeHtml(bill.siteName || '—')}</div>
+      <div><strong>Bill Date:</strong> ${escapeHtml(bill.billDate || bill.date || '—')}</div>
+      <div><strong>Linked Ticket:</strong> ${bill.externalTicketSerialNo ? 'TKT #' + escapeHtml(bill.externalTicketSerialNo) : 'Unlinked'}</div>
+      <div><strong>Verified By:</strong> ${escapeHtml(bill.verifiedBy || 'Pending')}</div>
+      <div><strong>Approved By:</strong> ${escapeHtml(bill.approvedBy || 'Pending')}</div>
+    </div>
+    <table style="width:100%; border-collapse:collapse; margin-bottom:14px;">
+      <thead><tr style="background:#0f172a; color:#fff;"><th style="padding:7px 8px; text-align:left;">Category</th><th style="padding:7px 8px; text-align:right;">Claimed</th><th style="padding:7px 8px; text-align:right;">Verified</th><th style="padding:7px 8px; text-align:right;">Approved</th><th style="padding:7px 8px; text-align:left;">Stage</th></tr></thead>
+      <tbody>${cats}</tbody>
+      <tfoot><tr style="background:#f1f5f9; font-weight:800;"><td style="padding:7px 8px;">TOTAL</td><td style="padding:7px 8px; text-align:right;">Rs. ${Number(bill.totalClaimedAmount || 0).toLocaleString()}</td><td style="padding:7px 8px; text-align:right;">Rs. ${Number(verTot || 0).toLocaleString()}</td><td style="padding:7px 8px; text-align:right; color:#15803d;">Rs. ${Number(appTot || 0).toLocaleString()}</td><td></td></tr></tfoot>
+    </table>
+    <div style="padding:10px; border:1px solid #e2e8f0; border-radius:6px;"><strong>Description / Notes:</strong> ${escapeHtml(bill.description || '—')}</div>
+  `;
+  await window.html2pdf().set({
+    margin: 10,
+    filename: `Bill_${String(bill.billNumber || bill.id).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
+    image: { type: 'jpeg', quality: 0.97 },
+    html2canvas: { scale: 2 },
+    jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+  }).from(container).save();
 }
 
 function renderAdminBillsTable() {
@@ -7903,11 +8546,12 @@ function renderAdminBillsTable() {
   const selectedEmpText = empSelect?.selectedOptions?.[0]?.textContent || '';
   const selectedEmpCleanName = selectedEmpText.replace(/\s*\(.*?\)\s*$/, '').trim().toLowerCase();
 
+  const selectedSite = (document.getElementById('admin-bill-site-select')?.value || '').trim().toLowerCase();
   const dateFrom = document.getElementById('admin-bill-date-from')?.value || '';
   const dateTo = document.getElementById('admin-bill-date-to')?.value || '';
   const query = (document.getElementById('admin-bill-search')?.value || '').toLowerCase().trim();
 
-  // 1. Filter by Employee, Tenure Dates, and Text Query
+  // 1. Filter by Employee, Site, Tenure Dates, and Text Query
   let filtered = currentAdminBills;
 
   if (selectedEmpId) {
@@ -7917,6 +8561,13 @@ function renderAdminBillsTable() {
       if (selectedEmpCleanName && bName && (bName === selectedEmpCleanName || bName.includes(selectedEmpCleanName) || selectedEmpCleanName.includes(bName))) return true;
       if (b.employeeId && b.employeeId.toLowerCase() === selectedEmpId.toLowerCase()) return true;
       return false;
+    });
+  }
+
+  if (selectedSite) {
+    filtered = filtered.filter(b => {
+      const bSite = (String(b.siteName || 'General / Unspecified Site').trim() || 'General / Unspecified Site').toLowerCase();
+      return bSite === selectedSite;
     });
   }
 
@@ -8047,6 +8698,9 @@ function renderAdminBillsTable() {
     rowsToRender = rowsToRender.filter(b => b.status === currentAdminBillFilter);
   }
 
+  currentAdminFilteredBills = rowsToRender;
+  renderAdminBillSummaryPanels(rowsToRender);
+
   if (!rowsToRender.length) {
     tbody.innerHTML = '<tr><td colspan="10" class="table-empty">No bills found matching current filter.</td></tr>';
     return;
@@ -8112,16 +8766,17 @@ function renderAdminBillsTable() {
       if (atts.length > 0) {
         const badges = atts.map((att, idx) => {
           const isPdf = att.isPdf || att.type === 'application/pdf' || (att.name && att.name.toLowerCase().endsWith('.pdf'));
+          const dlBtn = `<button type="button" class="btn btn-sm" onclick="event.stopPropagation(); downloadAdminBillAttachment('${bill.id}', ${idx})" title="Download ${escapeHtml(att.name || 'Receipt')}" style="padding:0.15rem 0.35rem; font-size:0.72rem; background:rgba(16,185,129,0.2); border:1px solid rgba(52,211,153,0.5); color:#6ee7b7; border-radius:5px; cursor:pointer;">⬇</button>`;
           if (isPdf) {
-            return `<button type="button" class="btn btn-sm" onclick="event.stopPropagation(); previewBillPdfFromTable('${bill.id}', ${idx})" title="${escapeHtml(att.name || 'PDF Document')}" style="padding:0.2rem 0.45rem; font-size:0.75rem; background:rgba(239,68,68,0.2); border:1px solid #ef4444; color:#fca5a5; border-radius:6px; display:inline-flex; align-items:center; gap:0.25rem; font-weight:600; cursor:pointer;">
+            return `<span style="display:inline-flex; align-items:center; gap:3px;"><button type="button" class="btn btn-sm" onclick="event.stopPropagation(); previewBillPdfFromTable('${bill.id}', ${idx})" title="${escapeHtml(att.name || 'PDF Document')}" style="padding:0.2rem 0.45rem; font-size:0.75rem; background:rgba(239,68,68,0.2); border:1px solid #ef4444; color:#fca5a5; border-radius:6px; display:inline-flex; align-items:center; gap:0.25rem; font-weight:600; cursor:pointer;">
               <span>📄</span> PDF
-            </button>`;
+            </button>${dlBtn}</span>`;
           } else if (att.dataUrl) {
-            return `<img src="${att.dataUrl}" alt="${escapeHtml(att.name || 'Receipt')}" onclick="event.stopPropagation(); openPhotoModal('${att.dataUrl}')" title="${escapeHtml(att.name || 'Click to view receipt')}" style="width:34px; height:34px; object-fit:cover; border-radius:6px; border:1px solid rgba(255,255,255,0.25); cursor:pointer; vertical-align:middle; transition:transform 0.15s;" onmouseover="this.style.transform='scale(1.15)'" onmouseout="this.style.transform='scale(1)'" />`;
+            return `<span style="display:inline-flex; align-items:center; gap:3px;"><img src="${att.dataUrl}" alt="${escapeHtml(att.name || 'Receipt')}" onclick="event.stopPropagation(); openPhotoModal('${att.dataUrl}')" title="${escapeHtml(att.name || 'Click to view receipt')}" style="width:34px; height:34px; object-fit:cover; border-radius:6px; border:1px solid rgba(255,255,255,0.25); cursor:pointer; vertical-align:middle;" />${dlBtn}</span>`;
           } else {
-            return `<button type="button" class="btn btn-sm" onclick="event.stopPropagation(); openAdminBillModal('${bill.id}')" title="Click to view attachment in details modal" style="padding:0.2rem 0.45rem; font-size:0.75rem; background:rgba(56,189,248,0.2); border:1px solid #38bdf8; color:#7dd3fc; border-radius:6px; display:inline-flex; align-items:center; gap:0.25rem; font-weight:600; cursor:pointer;">
+            return `<span style="display:inline-flex; align-items:center; gap:3px;"><button type="button" class="btn btn-sm" onclick="event.stopPropagation(); openAdminBillModal('${bill.id}')" title="Click to view attachment in details modal" style="padding:0.2rem 0.45rem; font-size:0.75rem; background:rgba(56,189,248,0.2); border:1px solid #38bdf8; color:#7dd3fc; border-radius:6px; display:inline-flex; align-items:center; gap:0.25rem; font-weight:600; cursor:pointer;">
               <span>📎</span> ${escapeHtml(att.name || 'Receipt')}
-            </button>`;
+            </button>${dlBtn}</span>`;
           }
         });
         attachmentsHtml = `<div style="display:flex; align-items:center; gap:0.35rem; flex-wrap:wrap;">${badges.join('')}</div>`;
@@ -8164,6 +8819,9 @@ function renderAdminBillsTable() {
           <div style="display:flex; gap:0.35rem; flex-wrap:wrap; align-items:center;">
             <button type="button" class="btn btn-sm ${isDup ? 'btn-danger' : 'btn-primary'}" onclick="openAdminBillModal('${bill.id}')">
               ${btnLabel}
+            </button>
+            <button type="button" class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); downloadSingleAdminBillPdf('${bill.id}')" title="Download Bill PDF Voucher" style="color:#6ee7b7; border-color:rgba(52,211,153,0.45); font-weight:700;">
+              ⬇ PDF
             </button>
             ${isLinked && syncStatus === 'SYNC_FAILED' ? `<button type="button" class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); retrySingleBillSync('${bill.id}')" title="Retry failed Accounts sync" style="color:#f87171; border-color:rgba(248,113,113,0.45);">↻ Retry</button>` : ''}
             ${!isLinked ? `<button type="button" class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); openAdminBillModal('${bill.id}')" title="Link to Accounts Ticket">🔗 Link</button>` : ''}
@@ -9195,9 +9853,10 @@ async function openAdminBillModal(billId, isReadOnly = false) {
       if (!attachments.length) {
         attachGrid.innerHTML = '<p class="text-muted" style="grid-column:1/-1; font-style:italic;">No attachments found.</p>';
       } else {
-        attachments.forEach(att => {
+        attachments.forEach((att, attIdx) => {
           const item = document.createElement('div');
           item.className = 'bill-attachment-thumb';
+          item.style.position = 'relative';
           const isPdf = att.type === 'application/pdf' || (att.name && att.name.toLowerCase().endsWith('.pdf'));
           if (isPdf) {
             item.innerHTML = `
@@ -9207,6 +9866,7 @@ async function openAdminBillModal(billId, isReadOnly = false) {
                 </svg>
                 <span title="${escapeHtml(att.name)}">${escapeHtml(att.name)}</span>
               </div>
+              <button type="button" onclick="event.stopPropagation(); downloadAdminBillAttachment('${bill.id}', ${attIdx})" style="position:absolute; bottom:4px; right:4px; padding:2px 7px; font-size:0.7rem; font-weight:700; border-radius:5px; background:rgba(15,23,42,0.9); border:1px solid #34d399; color:#6ee7b7; cursor:pointer;">⬇ Save</button>
             `;
             item.addEventListener('click', () => {
               const w = window.open();
@@ -9215,7 +9875,10 @@ async function openAdminBillModal(billId, isReadOnly = false) {
               }
             });
           } else {
-            item.innerHTML = `<img src="${att.dataUrl}" alt="${escapeHtml(att.name || 'bill attachment')}" />`;
+            item.innerHTML = `
+              <img src="${att.dataUrl}" alt="${escapeHtml(att.name || 'bill attachment')}" />
+              <button type="button" onclick="event.stopPropagation(); downloadAdminBillAttachment('${bill.id}', ${attIdx})" style="position:absolute; bottom:4px; right:4px; padding:2px 7px; font-size:0.7rem; font-weight:700; border-radius:5px; background:rgba(15,23,42,0.9); border:1px solid #34d399; color:#6ee7b7; cursor:pointer;">⬇ Save</button>
+            `;
             item.addEventListener('click', () => {
               openPhotoModal(att.dataUrl);
             });
@@ -9226,11 +9889,15 @@ async function openAdminBillModal(billId, isReadOnly = false) {
     }
 
     const overallSec = document.getElementById('admin-bill-overall-actions');
+    const rejectWholeBtn = document.getElementById('btn-admin-reject-bill-submit');
     if (overallSec) {
+      overallSec.style.display = 'flex';
+    }
+    if (rejectWholeBtn) {
       if (currentActiveAdminBillIsReadOnly || bill.status === 'APPROVED' || bill.status === 'REJECTED') {
-        overallSec.style.display = 'none';
+        rejectWholeBtn.style.display = 'none';
       } else {
-        overallSec.style.display = 'flex';
+        rejectWholeBtn.style.display = '';
       }
     }
 
@@ -9362,7 +10029,18 @@ function initBillEventListeners() {
     });
   }
 
+  const adminSiteSelect = document.getElementById('admin-bill-site-select');
+  if (adminSiteSelect) {
+    adminSiteSelect.addEventListener('change', () => {
+      renderAdminBillsTable();
+    });
+  }
+
   const tenurePreset = document.getElementById('admin-bill-tenure-preset');
+  const adminBillMonth = document.getElementById('admin-bill-month');
+  const dateFrom = document.getElementById('admin-bill-date-from');
+  const dateTo = document.getElementById('admin-bill-date-to');
+
   if (tenurePreset) {
     tenurePreset.addEventListener('change', () => {
       applyBillTenurePreset(tenurePreset.value);
@@ -9370,16 +10048,36 @@ function initBillEventListeners() {
     });
   }
 
-  const dateFrom = document.getElementById('admin-bill-date-from');
-  const dateTo = document.getElementById('admin-bill-date-to');
+  if (adminBillMonth) {
+    adminBillMonth.addEventListener('change', () => {
+      const mv = adminBillMonth.value;
+      if (!mv) {
+        if (tenurePreset) tenurePreset.value = 'ALL';
+        if (dateFrom) dateFrom.value = '';
+        if (dateTo) dateTo.value = '';
+      } else {
+        const parts = mv.split('-').map(Number);
+        if (parts[0] && parts[1]) {
+          const lastD = new Date(parts[0], parts[1], 0).getDate();
+          if (tenurePreset) tenurePreset.value = 'MONTH';
+          if (dateFrom) dateFrom.value = `${mv}-01`;
+          if (dateTo) dateTo.value = `${mv}-${String(lastD).padStart(2, '0')}`;
+        }
+      }
+      renderAdminBillsTable();
+    });
+  }
+
   if (dateFrom) {
     dateFrom.addEventListener('change', () => {
+      if (adminBillMonth) adminBillMonth.value = '';
       if (tenurePreset) tenurePreset.value = 'CUSTOM';
       renderAdminBillsTable();
     });
   }
   if (dateTo) {
     dateTo.addEventListener('change', () => {
+      if (adminBillMonth) adminBillMonth.value = '';
       if (tenurePreset) tenurePreset.value = 'CUSTOM';
       renderAdminBillsTable();
     });
@@ -9389,6 +10087,8 @@ function initBillEventListeners() {
   if (btnResetFilters) {
     btnResetFilters.addEventListener('click', () => {
       if (empSelect) empSelect.value = '';
+      if (adminSiteSelect) adminSiteSelect.value = '';
+      if (adminBillMonth) adminBillMonth.value = '';
       if (tenurePreset) tenurePreset.value = 'ALL';
       if (dateFrom) dateFrom.value = '';
       if (dateTo) dateTo.value = '';
