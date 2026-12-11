@@ -81,6 +81,29 @@ module.exports = async (req, res) => {
   try {
     await db.ensureConnection();
 
+    // Late tracker + first-time documents verification
+    {
+      const features = require('../features');
+      if (path === 'attendance/clock-in' && method === 'POST') {
+        const b = await parseBody(req);
+        const blocked = await features.onboardingGate(b && b.employeeId);
+        if (blocked) return res.status(403).json(blocked);
+        req.body = b; // body stream already consumed
+      } else if (path === 'bills' && method === 'POST') {
+        const b = await parseBody(req);
+        const dup = await features.billDuplicateGate(b);
+        if (dup) return res.status(dup.status).json(dup.body);
+        req.body = b;
+      } else if (/^(late-tracker|onboarding\/|bills\/duplicate-requests)/.test(path)) {
+        const out = await features.handle({
+          path, method, query,
+          body: method === 'GET' ? {} : await parseBody(req),
+          passcode: adminPasscode
+        });
+        if (out) return res.status(out.status).json(out.body);
+      }
+    }
+
     // Auto-complete any unclosed attendance records from previous days
     if (method === 'GET' && (path === 'attendance/monthly-summary' || path === 'attendance/individual' || path === 'stats')) {
       db.autoCompleteOldAttendance().catch(e => console.warn('autoCompleteOldAttendance error:', e.message));
@@ -275,7 +298,15 @@ module.exports = async (req, res) => {
       }
       try {
         const result = await db.clockIn(body.employeeId, body.location);
-        return res.json({ success: true, data: result });
+        return res.json({
+          success: true,
+          message: result.lateWarning || 'Clocked in successfully!',
+          isLate: Boolean(result.isLate),
+          lateMinutes: result.lateMinutes || 0,
+          monthLateCount: result.monthLateCount || 0,
+          lateWarning: result.lateWarning || null,
+          data: result
+        });
       } catch (err) {
         return res.status(400).json({ success: false, error: err.message });
       }

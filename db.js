@@ -351,6 +351,11 @@ function isLeaveAttendanceRecord(record) {
 }
 
 // Calculate if a clock-in is late based on duty timing (default 21:00 / 9:00 PM PKT)
+function dutyLabelOf(t) {
+  const [h, m] = String(t || '09:00').split(':').map(x => parseInt(x, 10) || 0);
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
+}
+
 function calculateLateStatus(clockInTime, dutyTiming = '21:00', graceMinutes = 0) {
   if (!clockInTime) return { isLate: false, lateMinutes: 0, clockInPktTime: '' };
   try {
@@ -1234,6 +1239,28 @@ const db = {
     }
   },
 
+  // Lightweight late-only lookup (no base64 photo column) used by the 30s late-tracker polling.
+  async getLateAttendance(date) {
+    await maybeRecoverSupabase();
+    if (!useLocalFallback) {
+      try {
+        const { data, error } = await supabase
+          .from('attendance')
+          .select('id, employeeId, employeeName, role, date, clockInTime, isLate, lateMinutes')
+          .eq('date', date)
+          .eq('isLate', true)
+          .order('clockInTime', { ascending: true });
+        if (error) handleSupabaseError(error, 'fetch late attendance');
+        return data || [];
+      } catch (error) {
+        if (!isQuotaOrNetworkError(error)) throw error;
+        useLocalFallback = true;
+      }
+    }
+    const data = loadLocalData();
+    return (data.attendance || []).filter(r => r.date === date && r.isLate);
+  },
+
   async getTodayAttendanceForEmployee(employeeId) {
     await this.autoCompleteOldAttendance(employeeId).catch(() => {});
     const today = getLocalDateString();
@@ -1404,10 +1431,10 @@ const db = {
         const remainder = monthLateCount % threshold;
         const totalDeductions = Math.floor(monthLateCount / threshold);
         if (remainder === 0) {
-          lateWarning = `⚠️ LATE ARRIVAL PENALTY (Late #${monthLateCount}): You clocked in at ${lateCheck.clockInPktTime} (${lateCheck.lateMinutes} mins late). Duty timing is 9:00 PM. You have reached ${monthLateCount} late arrivals this month. In accordance with policy, 1 day salary has been deducted (Total penalty: ${totalDeductions} day(s) salary).`;
+          lateWarning = `⚠️ LATE ARRIVAL PENALTY (Late #${monthLateCount}): You clocked in at ${lateCheck.clockInPktTime} (${lateCheck.lateMinutes} mins late). ${dutyLabelOf(dutyTiming)} se aap ka time upar ho gaya hai, aaj aap Late ho. Duty timing is ${dutyLabelOf(dutyTiming)}. You have reached ${monthLateCount} late arrivals this month. In accordance with policy, 1 day salary has been deducted (Total penalty: ${totalDeductions} day(s) salary).`;
         } else {
           const remainingUntilDeduct = threshold - remainder;
-          lateWarning = `⚠️ LATE ARRIVAL NOTICE (Late #${monthLateCount}): You clocked in at ${lateCheck.clockInPktTime} (${lateCheck.lateMinutes} mins late). Duty timing is 9:00 PM. You have ${remainder}/${threshold} lates recorded this month. Policy reminder: ${threshold} late arrivals result in 1 day salary deduction (${remainingUntilDeduct} more late(s) before deduction).`;
+          lateWarning = `⚠️ LATE ARRIVAL NOTICE (Late #${monthLateCount}): You clocked in at ${lateCheck.clockInPktTime} (${lateCheck.lateMinutes} mins late). ${dutyLabelOf(dutyTiming)} se aap ka time upar ho gaya hai, aaj aap Late ho. Duty timing is ${dutyLabelOf(dutyTiming)}. You have ${remainder}/${threshold} lates recorded this month. Policy reminder: ${threshold} late arrivals result in 1 day salary deduction (${remainingUntilDeduct} more late(s) before deduction).`;
         }
 
         // Post in-app notice for employee
@@ -1532,10 +1559,10 @@ const db = {
         const remainder = monthLateCount % threshold;
         const totalDeductions = Math.floor(monthLateCount / threshold);
         if (remainder === 0) {
-          lateWarning = `⚠️ LATE ARRIVAL PENALTY (Late #${monthLateCount}): You clocked in at ${lateCheck.clockInPktTime} (${lateCheck.lateMinutes} mins late). Duty timing is 9:00 PM. You have reached ${monthLateCount} late arrivals this month. In accordance with policy, 1 day salary has been deducted (Total penalty: ${totalDeductions} day(s) salary).`;
+          lateWarning = `⚠️ LATE ARRIVAL PENALTY (Late #${monthLateCount}): You clocked in at ${lateCheck.clockInPktTime} (${lateCheck.lateMinutes} mins late). ${dutyLabelOf(dutyTiming)} se aap ka time upar ho gaya hai, aaj aap Late ho. Duty timing is ${dutyLabelOf(dutyTiming)}. You have reached ${monthLateCount} late arrivals this month. In accordance with policy, 1 day salary has been deducted (Total penalty: ${totalDeductions} day(s) salary).`;
         } else {
           const remainingUntilDeduct = threshold - remainder;
-          lateWarning = `⚠️ LATE ARRIVAL NOTICE (Late #${monthLateCount}): You clocked in at ${lateCheck.clockInPktTime} (${lateCheck.lateMinutes} mins late). Duty timing is 9:00 PM. You have ${remainder}/${threshold} lates recorded this month. Policy reminder: ${threshold} late arrivals result in 1 day salary deduction (${remainingUntilDeduct} more late(s) before deduction).`;
+          lateWarning = `⚠️ LATE ARRIVAL NOTICE (Late #${monthLateCount}): You clocked in at ${lateCheck.clockInPktTime} (${lateCheck.lateMinutes} mins late). ${dutyLabelOf(dutyTiming)} se aap ka time upar ho gaya hai, aaj aap Late ho. Duty timing is ${dutyLabelOf(dutyTiming)}. You have ${remainder}/${threshold} lates recorded this month. Policy reminder: ${threshold} late arrivals result in 1 day salary deduction (${remainingUntilDeduct} more late(s) before deduction).`;
         }
 
         // Post in-app notice for employee
@@ -2327,7 +2354,7 @@ const db = {
 
   // --- Form Submissions ---
   async getFormSubmissions(employeeId = null, formType = null) {
-    const internalTypes = ['manual_present_days', 'manual_sunday_bonus', 'material_sheet', 'whatsapp_settings'];
+    const internalTypes = ['manual_present_days', 'manual_sunday_bonus', 'material_sheet', 'whatsapp_settings', 'onboarding_docs', 'bill_dup_req'];
     if (useLocalFallback) {
       const data = loadLocalData();
       let records = data.formSubmissions || [];
@@ -2345,7 +2372,9 @@ const db = {
           .neq('formType', 'manual_present_days')
           .neq('formType', 'manual_sunday_bonus')
           .neq('formType', 'material_sheet')
-          .neq('formType', 'whatsapp_settings');
+          .neq('formType', 'whatsapp_settings')
+          .neq('formType', 'onboarding_docs')
+          .neq('formType', 'bill_dup_req');
       }
 
       const { data, error } = await query;
@@ -2383,7 +2412,7 @@ const db = {
   async saveFormSubmission(employeeId, employeeName, formType, formData) {
     if (useLocalFallback) {
       const data = loadLocalData();
-      if (formType !== 'Leave') {
+      if (formType !== 'Leave' && formType !== 'bill_dup_req') {
         const exists = data.formSubmissions.some(r => r.employeeId === employeeId && r.formType === formType);
         if (exists) throw new Error(`Document of type ${formType} already submitted.`);
       }

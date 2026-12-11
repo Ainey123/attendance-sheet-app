@@ -36,6 +36,33 @@ app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 // Serve frontend static assets from public folder
 app.use(express.static(path.join(__dirname, 'public')));
 
+// Late tracker + first-time documents verification (shared with api/index.js)
+const features = require('./features');
+app.use('/api', async (req, res, next) => {
+  try {
+    const p = req.path.replace(/^\/+|\/+$/g, '');
+    if (p === 'attendance/clock-in' && req.method === 'POST') {
+      const blocked = await features.onboardingGate(req.body && req.body.employeeId);
+      if (blocked) return res.status(403).json(blocked);
+      return next();
+    }
+    if (p === 'bills' && req.method === 'POST') {
+      const dup = await features.billDuplicateGate(req.body);
+      if (dup) return res.status(dup.status).json(dup.body);
+      return next();
+    }
+    if (!/^(late-tracker|onboarding\/|bills\/duplicate-requests)/.test(p)) return next();
+    const out = await features.handle({
+      path: p, method: req.method, body: req.body, query: req.query,
+      passcode: req.headers['x-admin-passcode'] || req.query.passcode || ''
+    });
+    if (!out) return next();
+    return res.status(out.status).json(out.body);
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 // Helper to validate admin passcode strictly
 function isPasscodeValid(passcode, settings) {
   const clean = String(passcode || '').trim();

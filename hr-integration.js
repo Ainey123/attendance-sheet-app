@@ -40,6 +40,19 @@ async function handleHrIntegrationRoute({ method, path, url, query = {}, headers
   }
 
   try {
+    // 0. Late login list + first-time documents status (+ single document download)
+    if (cleanPath === 'integration/hr/late-docs' && method === 'GET') {
+      const features = require('./features');
+      const date = query.date ? String(query.date).trim() : new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Karachi' });
+      if (query.doc) {
+        const f = await features.getDocument(String(query.doc), String(query.field || 'cv'));
+        if (!f) return { status: 404, body: { success: false, error: 'Document not found' } };
+        return { status: 200, body: { success: true, name: f.name || 'document', dataUrl: f.dataUrl } };
+      }
+      const [late, docs] = await Promise.all([features.lateList(date), features.onboardingRows()]);
+      return { status: 200, body: { success: true, late, docs } };
+    }
+
     // 1. GET /api/integration/hr/overview (Fast: <1s — fetches roster, today's attendance & forms)
     if (cleanPath === 'integration/hr/overview' && method === 'GET') {
       const now = new Date();

@@ -584,7 +584,7 @@ function initClock() {
   }
   
   updateTime();
-  setInterval(updateTime, 1000);
+  setInterval(function () { if (!document.hidden) updateTime(); }, 1000); // skip repaint while tab hidden (CPU)
 }
 
 // Helper: YYYY-MM-DD local format (in Asia/Karachi PKT timezone)
@@ -850,7 +850,7 @@ function startShiftTimer(clockInIsoString) {
   }
   
   updateTicker();
-  activeShiftTimer = setInterval(updateTicker, 20000); // Update every 20 seconds
+  activeShiftTimer = setInterval(function () { if (!document.hidden) updateTicker(); }, 20000); // Update every 20 seconds
 }
 
 function stopShiftTimer() {
@@ -1268,7 +1268,11 @@ async function handleClockIn() {
       updateClockButtonsDisabledState(false);
     }
   } catch (err) {
-    showToast('Network error during clock in', 'error');
+    if (err && err.payload && err.payload.code === 'DOCS_REQUIRED' && typeof window.openDocsPrompt === 'function') {
+      window.openDocsPrompt(selectedEmployee);
+    } else {
+      showToast('Network error during clock in', 'error');
+    }
     updateClockButtonsDisabledState(false);
   } finally {
     btnText.innerText = 'CLOCK IN';
@@ -7472,7 +7476,10 @@ async function submitBillForm() {
       }
     }
   } catch (err) {
-    const errMsg = 'Error submitting bill: ' + (err.message || 'Network error');
+    const errMsg = (err && err.payload && err.payload.code === 'DUPLICATE_BILL')
+      ? err.message
+      : 'Error submitting bill: ' + (err.message || 'Network error');
+    if (err && err.payload && err.payload.code === 'DUPLICATE_BILL') { try { alert('⚠️ ' + errMsg); } catch (e) {} }
     showToast(errMsg, 'error');
     if (errorBanner) {
       errorBanner.innerText = '⚠️ ' + errMsg;
