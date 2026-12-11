@@ -584,7 +584,7 @@ function initClock() {
   }
   
   updateTime();
-  setInterval(function () { if (!document.hidden) updateTime(); }, 1000); // skip repaint while tab hidden (CPU)
+  setInterval(function () { if (!document.hidden && !window.__APP_ASLEEP) updateTime(); }, 1000); // skip repaint while tab hidden or asleep (CPU)
 }
 
 // Helper: YYYY-MM-DD local format (in Asia/Karachi PKT timezone)
@@ -850,7 +850,7 @@ function startShiftTimer(clockInIsoString) {
   }
   
   updateTicker();
-  activeShiftTimer = setInterval(function () { if (!document.hidden) updateTicker(); }, 20000); // Update every 20 seconds
+  activeShiftTimer = setInterval(function () { if (!document.hidden && !window.__APP_ASLEEP) updateTicker(); }, 20000); // Update every 20 seconds
 }
 
 function stopShiftTimer() {
@@ -6690,11 +6690,12 @@ function startMessageNotificationPolling(employeeId) {
   _lastUnreadCount = 0;
   // Immediate first check
   checkAndShowMessageNotification(employeeId);
-  // Then every 30 seconds (skip when tab is hidden to save serverless CPU)
+  // Then every 45 seconds (skip when tab is hidden or app is auto-sleeping to save serverless CPU)
   _msgPollInterval = setInterval(function() {
     if (typeof document !== 'undefined' && document.hidden) return;
+    if (typeof window !== 'undefined' && window.__APP_ASLEEP) return;
     checkAndShowMessageNotification(employeeId);
-  }, 30000);
+  }, 45000);
 }
 
 function stopMessageNotificationPolling() {

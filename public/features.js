@@ -251,11 +251,63 @@
 
   function startLatePolling() {
     if (lateTimer) return;
-    const tick = () => { if (document.visibilityState === 'visible') pollLate(); };
+    const tick = () => {
+      if (document.visibilityState === 'visible' && !window.__APP_ASLEEP) pollLate();
+    };
     pollLate();
-    lateTimer = setInterval(tick, LATE_POLL_MS);   // paused automatically while the tab is hidden
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pollLate(); });
+    lateTimer = setInterval(tick, LATE_POLL_MS);   // paused automatically while tab hidden or app auto-sleeping
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && !window.__APP_ASLEEP) pollLate();
+    });
   }
+
+  /* --------------------------------------- Idle Auto-Sleep (CPU Saving) */
+  // When user is inactive for 3 minutes (or tab is hidden), stop all background polling
+  // so Vercel serverless functions scale to 0 (0 CPU used).
+  const IDLE_MS = 3 * 60 * 1000;
+  let idleTimer = null;
+  let lastActivity = 0;
+  window.__APP_ASLEEP = false;
+
+  function renderSleepBanner(show) {
+    let el = document.getElementById('app-auto-sleep-pill');
+    if (!show) { if (el) el.remove(); return; }
+    if (el) return;
+    el = document.createElement('div');
+    el.id = 'app-auto-sleep-pill';
+    el.style.cssText = 'position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:99999;background:rgba(15,23,42,.95);border:1px solid rgba(56,189,248,.6);color:#e2e8f0;padding:8px 16px;border-radius:999px;box-shadow:0 10px 30px rgba(0,0,0,.55);font-size:13px;font-weight:600;display:flex;align-items:center;gap:10px;cursor:pointer';
+    el.innerHTML = '<span>💤 Auto-Sleep Active (CPU Saving — Server Paused)</span><span style="background:#0ea5e9;color:#0f172a;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:700">Resume</span>';
+    el.onclick = wakeFromSleep;
+    document.body.appendChild(el);
+  }
+
+  function enterSleep() {
+    if (window.__APP_ASLEEP) return;
+    window.__APP_ASLEEP = true;
+    renderSleepBanner(true);
+  }
+
+  function wakeFromSleep() {
+    const now = Date.now();
+    if (!window.__APP_ASLEEP && now - lastActivity < 1000) return;
+    lastActivity = now;
+    if (window.__APP_ASLEEP) {
+      window.__APP_ASLEEP = false;
+      renderSleepBanner(false);
+      pollLate();
+    }
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(enterSleep, IDLE_MS);
+  }
+
+  ['pointerdown', 'keydown', 'scroll', 'touchstart', 'mousemove'].forEach(ev =>
+    window.addEventListener(ev, wakeFromSleep, { passive: true })
+  );
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) enterSleep();
+    else wakeFromSleep();
+  });
+  idleTimer = setTimeout(enterSleep, IDLE_MS);
 
   /* -------------------------------------------- Admin: documents status */
   const docCols = [
