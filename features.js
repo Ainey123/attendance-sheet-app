@@ -62,9 +62,23 @@ async function lateListUncached(date) {
 }
 
 // ------------------------------------------------------------------ Onboarding
+// Fast in-memory Set of employeeIds already confirmed submitted on this instance (0 DB cost).
+const completedOnboardingIds = new Set();
+
 async function latestOnboarding(employeeId) {
   const list = await db.getFormSubmissions(employeeId, ONBOARDING_TYPE);
-  return (list && list[0]) || null; // sorted newest first
+  return (list && list[0]) || null; // sorted newest first (includes full files, use only for doc download)
+}
+
+async function hasOnboardingFast(employeeId) {
+  if (!employeeId) return false;
+  if (completedOnboardingIds.has(employeeId)) return { id: 'cached', submittedAt: null };
+  const hit = await db.hasOnboardingSubmission(employeeId);
+  if (hit && hit !== false) {
+    completedOnboardingIds.add(employeeId);
+    return hit;
+  }
+  return hit; // false (not submitted) or null (transient DB error)
 }
 
 function validate(b) {
@@ -82,18 +96,20 @@ function validate(b) {
 }
 
 async function onboardingRows() {
-  const emps = await db.getEmployees();
-  const subs = await db.getFormSubmissions(null, ONBOARDING_TYPE);
+  const [emps, subs] = await Promise.all([
+    db.getEmployees(),
+    db.getOnboardingMetadataList().catch(() => [])
+  ]);
   const byEmp = {};
   (subs || []).forEach(s => { if (!byEmp[s.employeeId]) byEmp[s.employeeId] = s; });
   const rows = (emps || []).map(e => {
     const s = byEmp[e.id];
-    const d = s ? s.formData : null;
+    if (s) completedOnboardingIds.add(e.id);
     return {
       employeeId: e.id, employeeName: e.name, role: e.role,
       status: s ? 'SUBMITTED' : 'PENDING',
-      name: d ? d.name : '', fatherName: d ? d.fatherName : '', cnic: d ? d.cnic : '',
-      hasCv: Boolean(d && d.cv), hasIdCopy: Boolean(d && d.idCopy),
+      name: s ? (s.name || '') : '', fatherName: s ? (s.fatherName || '') : '', cnic: s ? (s.cnic || '') : '',
+      hasCv: Boolean(s && s.hasCv), hasIdCopy: Boolean(s && s.hasIdCopy),
       submittedAt: s ? s.submittedAt : null
     };
   });
@@ -215,8 +231,10 @@ async function handle({ path, method, body, query, passcode }) {
 
   if (path === 'onboarding/status' && method === 'GET') {
     if (!query.employeeId) return { status: 400, body: { error: 'employeeId required' } };
-    const sub = await latestOnboarding(query.employeeId);
-    return { status: 200, body: { complete: Boolean(sub), submittedAt: sub ? sub.submittedAt : null, data: sub ? { name: sub.formData.name, fatherName: sub.formData.fatherName } : null } };
+    const sub = await hasOnboardingFast(query.employeeId);
+    // If sub === null (transient DB hiccup), do not falsely re-prompt
+    if (sub === null) return { status: 200, body: { complete: true, transient: true } };
+    return { status: 200, body: { complete: Boolean(sub), submittedAt: sub ? sub.submittedAt : null } };
   }
 
   if (path === 'onboarding/submit' && method === 'POST') {
@@ -227,11 +245,14 @@ async function handle({ path, method, body, query, passcode }) {
     const emps = await db.getEmployees();
     const emp = (emps || []).find(e => e.id === employeeId);
     if (!emp) return { status: 404, body: { error: 'Employee not found' } };
-    if (await latestOnboarding(employeeId)) return { status: 200, body: { success: true, alreadySubmitted: true } };
-    await db.saveFormSubmission(employeeId, emp.name, ONBOARDING_TYPE, {
+    const already = await hasOnboardingFast(employeeId);
+    if (already && already !== false) return { status: 200, body: { success: true, alreadySubmitted: true } };
+    const saved = await db.saveFormSubmission(employeeId, emp.name, ONBOARDING_TYPE, {
       name: v.name, fatherName: v.fatherName, cnic: v.cnic,
       cv: body.cv, idCopy: body.idCopy, status: 'submitted'
     });
+    if (!saved) return { status: 500, body: { success: false, error: 'Database save failed. Dobara try karein.' } };
+    completedOnboardingIds.add(employeeId);
     return { status: 201, body: { success: true } };
   }
 
@@ -255,7 +276,9 @@ async function handle({ path, method, body, query, passcode }) {
 async function onboardingGate(employeeId) {
   if (!employeeId) return null;
   try {
-    if (await latestOnboarding(employeeId)) return null;
+    const sub = await hasOnboardingFast(employeeId);
+    // Allow if submitted OR transient DB error (sub === null)
+    if (sub !== false) return null;
     return { success: false, code: 'DOCS_REQUIRED', error: 'Clocking se pehle apne Documents submit karein (Name, Father Name, CNIC, CV, ID Card copy).' };
   } catch (e) {
     return null; // never block attendance because of a storage hiccup

@@ -356,7 +356,7 @@ function dutyLabelOf(t) {
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
 }
 
-function calculateLateStatus(clockInTime, dutyTiming = '21:00', graceMinutes = 0) {
+function calculateLateStatus(clockInTime, dutyTiming = '09:00', graceMinutes = 0) {
   if (!clockInTime) return { isLate: false, lateMinutes: 0, clockInPktTime: '' };
   try {
     const d = clockInTime instanceof Date ? clockInTime : new Date(clockInTime);
@@ -380,8 +380,8 @@ function calculateLateStatus(clockInTime, dutyTiming = '21:00', graceMinutes = 0
       hour12: true
     });
 
-    const [dHourStr, dMinStr] = String(dutyTiming || '21:00').split(':');
-    const dutyHour = parseInt(dHourStr, 10) || 21;
+    const [dHourStr, dMinStr] = String(dutyTiming || '09:00').split(':');
+    const dutyHour = isNaN(parseInt(dHourStr, 10)) ? 9 : parseInt(dHourStr, 10);
     const dutyMin = parseInt(dMinStr, 10) || 0;
     const dutyTotalMins = dutyHour * 60 + dutyMin;
 
@@ -1056,7 +1056,7 @@ const db = {
         seniorAdminPasscode: s.seniorAdminPasscode || '9999',
         officeName: s.officeName || 'My Office',
         adminToken: s.adminToken || null,
-        dutyTiming: s.dutyTiming || '21:00',
+        dutyTiming: s.dutyTiming || '09:00',
         dutyGraceMinutes: s.dutyGraceMinutes !== undefined ? Number(s.dutyGraceMinutes) : 0,
         lateDeductionThreshold: s.lateDeductionThreshold ? Number(s.lateDeductionThreshold) : 4
       };
@@ -1086,7 +1086,7 @@ const db = {
           ...data,
           adminPasscode: data.adminPasscode || '1280',
           seniorAdminPasscode: data.seniorAdminPasscode || '9999',
-          dutyTiming: data.dutyTiming || '21:00',
+          dutyTiming: data.dutyTiming || '09:00',
           dutyGraceMinutes: data.dutyGraceMinutes !== undefined ? Number(data.dutyGraceMinutes) : 0,
           lateDeductionThreshold: data.lateDeductionThreshold ? Number(data.lateDeductionThreshold) : 4
         };
@@ -1109,12 +1109,12 @@ const db = {
         adminPasscode: s.adminPasscode || '1280',
         seniorAdminPasscode: s.seniorAdminPasscode || '9999',
         officeName: s.officeName || 'My Office',
-        dutyTiming: s.dutyTiming || '21:00',
+        dutyTiming: s.dutyTiming || '09:00',
         dutyGraceMinutes: s.dutyGraceMinutes !== undefined ? Number(s.dutyGraceMinutes) : 0,
         lateDeductionThreshold: s.lateDeductionThreshold ? Number(s.lateDeductionThreshold) : 4
       };
     }
-    return cachedSettings || { adminPasscode: '1280', seniorAdminPasscode: '9999', officeName: 'My Office', dutyTiming: '21:00', dutyGraceMinutes: 0, lateDeductionThreshold: 4 };
+    return cachedSettings || { adminPasscode: '1280', seniorAdminPasscode: '9999', officeName: 'My Office', dutyTiming: '09:00', dutyGraceMinutes: 0, lateDeductionThreshold: 4 };
   },
 
   async updateSettings(newSettings) {
@@ -1389,7 +1389,7 @@ const db = {
     const today = getLocalDateString(now);
 
     const settings = await this.getSettings().catch(() => ({}));
-    const dutyTiming = settings.dutyTiming || '21:00';
+    const dutyTiming = settings.dutyTiming || '09:00';
     const dutyGraceMinutes = settings.dutyGraceMinutes || 0;
     const lateCheck = (typeof this.calculateLateStatus === 'function' ? this.calculateLateStatus : calculateLateStatus)(now, dutyTiming, dutyGraceMinutes);
 
@@ -2392,6 +2392,64 @@ const db = {
     }
   },
 
+  async hasOnboardingSubmission(employeeId) {
+    if (!employeeId) return false;
+    await maybeRecoverSupabase();
+    if (useLocalFallback) {
+      const data = loadLocalData();
+      const hit = (data.formSubmissions || []).find(r => r.employeeId === employeeId && r.formType === 'onboarding_docs');
+      return hit ? { id: hit.id, submittedAt: hit.submittedAt } : false;
+    }
+    try {
+      const { data, error } = await supabase
+        .from('form_submissions')
+        .select('id, submittedAt')
+        .eq('employeeId', employeeId)
+        .eq('formType', 'onboarding_docs')
+        .order('submittedAt', { ascending: false })
+        .limit(1);
+      if (error) {
+        console.warn('hasOnboardingSubmission error:', error.message);
+        return null; // transient error -> do not falsely trigger prompt
+      }
+      return (data && data.length > 0) ? data[0] : false;
+    } catch (e) {
+      console.warn('hasOnboardingSubmission catch:', e.message);
+      return null;
+    }
+  },
+
+  async getOnboardingMetadataList() {
+    await maybeRecoverSupabase();
+    if (useLocalFallback) {
+      const data = loadLocalData();
+      return (data.formSubmissions || [])
+        .filter(r => r.formType === 'onboarding_docs')
+        .map(r => ({
+          id: r.id,
+          employeeId: r.employeeId,
+          employeeName: r.employeeName,
+          submittedAt: r.submittedAt,
+          name: r.formData?.name || '',
+          fatherName: r.formData?.fatherName || '',
+          cnic: r.formData?.cnic || '',
+          hasCv: Boolean(r.formData?.cv),
+          hasIdCopy: Boolean(r.formData?.idCopy)
+        }));
+    }
+    try {
+      const { data, error } = await supabase
+        .from('form_submissions')
+        .select('id, employeeId, employeeName, submittedAt, name:formData->>name, fatherName:formData->>fatherName, cnic:formData->>cnic')
+        .eq('formType', 'onboarding_docs')
+        .order('submittedAt', { ascending: false });
+      if (error) handleSupabaseError(error, 'fetch onboarding metadata');
+      return (data || []).map(r => ({ ...r, hasCv: true, hasIdCopy: true }));
+    } catch (e) {
+      handleSupabaseError(e, 'fetch onboarding metadata');
+    }
+  },
+
   async getFormSubmission(id) {
     if (useLocalFallback) {
       const data = loadLocalData();
@@ -2467,7 +2525,7 @@ const db = {
       return submission;
     }
     try {
-      if (formType !== 'Leave') {
+      if (formType !== 'Leave' && formType !== 'bill_dup_req') {
         const { data: existing } = await supabase
           .from('form_submissions')
           .select('id')
@@ -2489,11 +2547,13 @@ const db = {
         submittedAt: new Date().toISOString()
       };
 
-      const { data } = await supabase
+      const selectCols = formType === 'onboarding_docs' ? 'id, employeeId, employeeName, formType, submittedAt' : '*';
+      const { data, error: insertError } = await supabase
         .from('form_submissions')
         .insert([newSubmission])
-        .select()
+        .select(selectCols)
         .single();
+      if (insertError) throw new Error(insertError.message || 'Failed to save form submission');
 
       // Create attendance record for leave
       if (formType === 'Leave' && formData?.leaveDate) {
@@ -9486,7 +9546,7 @@ const db = {
     const targetDate = targetDateInput || getLocalDateString();
     const settings = await this.getSettings().catch(() => ({}));
     const officeName = (settings && settings.officeName) || 'My Office';
-    const dutyTiming = settings.dutyTiming || '21:00';
+    const dutyTiming = settings.dutyTiming || '09:00';
 
     // 1. Fetch active employees (exclude archived & deleted)
     const allEmployees = await this.getEmployees().catch(() => []);

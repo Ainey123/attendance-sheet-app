@@ -46,8 +46,42 @@
   window.FeatureDownload = { table: downloadTable, blob: saveBlob, dataUrl: saveDataUrl };
 
   /* ------------------------------------------------ First-time documents */
+  const DOCS_CACHE_PREFIX = 'docs_submitted_v1_';
+  const isDocsCachedDone = (id) => {
+    try { return Boolean(id && localStorage.getItem(DOCS_CACHE_PREFIX + id) === '1'); } catch (e) { return false; }
+  };
+  const markDocsCachedDone = (id) => {
+    try { if (id) localStorage.setItem(DOCS_CACHE_PREFIX + id, '1'); } catch (e) {}
+  };
+
+  // Compress images via canvas so phone photos (~4MB) shrink to ~150KB (stays well under Vercel 4.5MB limit).
   const readFile = (file) => new Promise((res, rej) => {
-    if (file.size > 5 * 1024 * 1024) return rej(new Error('File 5MB se choti honi chahiye'));
+    if (!file) return rej(new Error('File select karein'));
+    if (file.type && file.type.startsWith('image/')) {
+      const fr = new FileReader();
+      fr.onerror = () => rej(new Error('File read nahi ho saki'));
+      fr.onload = () => {
+        const img = new Image();
+        img.onerror = () => res({ name: file.name, type: file.type, dataUrl: fr.result });
+        img.onload = () => {
+          const maxDim = 1400;
+          let w = img.width, h = img.height;
+          if (w > maxDim || h > maxDim) {
+            const scale = maxDim / Math.max(w, h);
+            w = Math.round(w * scale);
+            h = Math.round(h * scale);
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+          res({ name: file.name.replace(/\.[^.]+$/, '') + '.jpg', type: 'image/jpeg', dataUrl });
+        };
+        img.src = fr.result;
+      };
+      return fr.readAsDataURL(file);
+    }
+    if (file.size > 3 * 1024 * 1024) return rej(new Error('PDF/Doc file 3MB se choti honi chahiye'));
     const fr = new FileReader();
     fr.onload = () => res({ name: file.name, type: file.type, dataUrl: fr.result });
     fr.onerror = () => rej(new Error('File read nahi ho saki'));
@@ -110,6 +144,7 @@
         })
       });
       if (res && res.success) {
+        markDocsCachedDone(docsEmployee.id);
         document.getElementById('modal-docs-required').classList.add('hidden');
         document.getElementById('docs-form').reset();
         toast('✅ Documents submit ho gaye. Ab aap Clock In kar sakte hain.', 'success');
@@ -123,9 +158,20 @@
 
   async function checkDocsFor(emp) {
     if (!emp || !emp.id) return;
+    if (isDocsCachedDone(emp.id)) {
+      const m = document.getElementById('modal-docs-required');
+      if (m) m.classList.add('hidden');
+      return;
+    }
     try {
       const st = await fetchJson('/api/onboarding/status?employeeId=' + encodeURIComponent(emp.id));
-      if (st && st.complete === false) window.openDocsPrompt(emp);
+      if (st && st.complete === true) {
+        if (!st.transient) markDocsCachedDone(emp.id);
+        const m = document.getElementById('modal-docs-required');
+        if (m) m.classList.add('hidden');
+      } else if (st && st.complete === false) {
+        window.openDocsPrompt(emp);
+      }
     } catch (e) { /* offline - the server still enforces the gate */ }
   }
 

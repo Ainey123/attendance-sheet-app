@@ -15466,7 +15466,7 @@ async function loadWhatsAppSettings() {
     if (elEnabled) elEnabled.checked = Boolean(st.enabled);
     if (elProvider) elProvider.value = st.provider || 'callmebot';
     if (elTime) elTime.value = st.scheduledTime || '21:00';
-    if (elDutyTiming) elDutyTiming.value = st.dutyTiming || '21:00';
+    if (elDutyTiming) elDutyTiming.value = st.dutyTiming || '09:00';
     if (elGraceMins) elGraceMins.value = st.dutyGraceMinutes !== undefined ? st.dutyGraceMinutes : 0;
     if (elLateThreshold) elLateThreshold.value = st.lateDeductionThreshold || 4;
     if (elGroupId) elGroupId.value = st.groupId || st.phoneNumber || '';
@@ -15525,7 +15525,7 @@ async function saveWhatsAppSettingsForm(event) {
   const enabled = document.getElementById('wa-settings-enabled')?.checked ?? true;
   const provider = document.getElementById('wa-settings-provider')?.value || 'callmebot';
   const scheduledTime = document.getElementById('wa-settings-time')?.value || '21:00';
-  const dutyTiming = document.getElementById('wa-settings-duty-timing')?.value || '21:00';
+  const dutyTiming = document.getElementById('wa-settings-duty-timing')?.value || '09:00';
   const dutyGraceMinutes = parseInt(document.getElementById('wa-settings-grace-mins')?.value || '0', 10);
   const lateDeductionThreshold = parseInt(document.getElementById('wa-settings-late-threshold')?.value || '4', 10);
   const groupId = (document.getElementById('wa-settings-group-id')?.value || '').trim();
@@ -15551,7 +15551,7 @@ async function saveWhatsAppSettingsForm(event) {
       feedback.style.background = 'rgba(16, 185, 129, 0.15)';
       feedback.style.border = '1px solid #10b981';
       feedback.style.color = '#34d399';
-      feedback.innerText = '💾 Settings saved! Duty timing is 9:00 PM (4 lates = 1 day salary deducted). Automated alerts active.';
+      feedback.innerText = '💾 Settings saved! Duty timing is 9:00 AM (4 lates = 1 day salary deducted). Automated alerts active.';
       setTimeout(() => feedback.classList.add('hidden'), 4000);
     }
     showToast('WhatsApp & Duty settings saved!', 'success');
