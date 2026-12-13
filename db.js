@@ -1228,7 +1228,7 @@ const db = {
 
       const { data, error } = await query;
       if (error) handleSupabaseError(error, 'fetch attendance');
-      return data || [];
+      const _st = await this.getSettings().catch(() => ({})); const _dt = _st.dutyTiming || '09:00'; const _gr = Number(_st.dutyGraceMinutes) || 0; return (data || []).map(r => isLeaveAttendanceRecord(r) ? { ...r, isLate: false, lateMinutes: 0 } : Object.assign({}, r, calculateLateStatus(r.clockInTime, _dt, _gr)));
     } catch (error) {
       if (isQuotaOrNetworkError(error)) {
         console.warn('Supabase getAttendance failed, automatically using local storage:', error.message || error);
@@ -1240,25 +1240,40 @@ const db = {
   },
 
   // Lightweight late-only lookup (no base64 photo column) used by the 30s late-tracker polling.
+  // Computes late status directly from clockInTime against dutyTiming (works even when DB lacks isLate column).
   async getLateAttendance(date) {
     await maybeRecoverSupabase();
+    const settings = await this.getSettings().catch(() => ({}));
+    const dutyTiming = settings.dutyTiming || '09:00';
+    const grace = Number(settings.dutyGraceMinutes) || 0;
+    let rows = [];
     if (!useLocalFallback) {
       try {
         const { data, error } = await supabase
           .from('attendance')
-          .select('id, employeeId, employeeName, role, date, clockInTime, isLate, lateMinutes')
+          .select('id, employeeId, employeeName, role, date, clockInTime, performanceNotes')
           .eq('date', date)
-          .eq('isLate', true)
           .order('clockInTime', { ascending: true });
         if (error) handleSupabaseError(error, 'fetch late attendance');
-        return data || [];
+        rows = data || [];
       } catch (error) {
         if (!isQuotaOrNetworkError(error)) throw error;
         useLocalFallback = true;
       }
     }
-    const data = loadLocalData();
-    return (data.attendance || []).filter(r => r.date === date && r.isLate);
+    if (useLocalFallback) {
+      const data = loadLocalData();
+      rows = (data.attendance || []).filter(r => r.date === date);
+    }
+    const lateRows = [];
+    for (const r of rows) {
+      if (isLeaveAttendanceRecord(r)) continue;
+      const lc = calculateLateStatus(r.clockInTime, dutyTiming, grace);
+      if (lc.isLate) {
+        lateRows.push({ ...r, isLate: true, lateMinutes: lc.lateMinutes });
+      }
+    }
+    return lateRows;
   },
 
   async getTodayAttendanceForEmployee(employeeId) {
