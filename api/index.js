@@ -94,7 +94,7 @@ module.exports = async (req, res) => {
         const dup = await features.billDuplicateGate(b);
         if (dup) return res.status(dup.status).json(dup.body);
         req.body = b;
-      } else if (/^(late-tracker|onboarding\/|bills\/duplicate-requests)/.test(path)) {
+      } else if (/^(late-tracker|onboarding\/|bills\/duplicate-requests|salary\/set-adjustment)/.test(path)) {
         const out = await features.handle({
           path, method, query,
           body: method === 'GET' ? {} : await parseBody(req),

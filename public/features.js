@@ -412,6 +412,72 @@
     };
   }
 
+  /* ---------------------- Admin: Salary Manual Deduction (-) & Add-Up (+) */
+  async function loadSalaryAdjustmentsPanel(monthOverride) {
+    if (!isAdminNow()) return;
+    const tab = document.getElementById('tab-salary');
+    if (!tab) return;
+    const picker = document.getElementById('salary-month-picker');
+    const month = monthOverride || (picker && picker.value) || new Date().toISOString().slice(0, 7);
+    let p = document.getElementById('admin-salary-adj-panel');
+    if (!p) {
+      p = document.createElement('div');
+      p.id = 'admin-salary-adj-panel';
+      p.className = 'panel';
+      p.style.cssText = 'margin:1rem 0;border:1px solid rgba(52,211,153,.45);';
+      tab.insertBefore(p, tab.children[1] || null);
+    }
+    try {
+      const rep = await fetchJson('/api/salary/finalized-report?month=' + encodeURIComponent(month));
+      const emps = (rep && (rep.employees || rep.employeeReports)) || [];
+      p.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.6rem">
+          <h3 style="margin:0">💰 Manual Salary Adjustments — Deduction (−) &amp; Add-Up (+) <small style="color:#94a3b8">(${esc(month)})</small></h3>
+          <span style="font-size:.8rem;color:#94a3b8">Deduction Net Salary se minus hoti hai; Add-Up Net Salary me plus hota hai.</span>
+        </div>
+        ${emps.length ? `<div class="table-container" style="overflow-x:auto;max-height:320px"><table class="data-table" style="width:100%"><thead><tr>
+          <th>Employee</th><th>Earned</th><th>Deduction (− Rs.)</th><th>Add-Up (+ Rs.)</th><th>Net Payable</th><th>Save</th></tr></thead><tbody>
+          ${emps.map(e => `<tr data-sal-emp="${esc(e.id)}">
+            <td><strong>${esc(e.name)}</strong></td>
+            <td>Rs. ${Number(e.earnedSalary || 0).toLocaleString()}</td>
+            <td><input type="number" min="0" step="1" class="form-control sal-ded-in" value="${Number(e.manualDeduction || 0)}" style="width:110px;color:#f87171;font-weight:700"></td>
+            <td><input type="number" min="0" step="1" class="form-control sal-add-in" value="${Number(e.manualAddup || 0)}" style="width:110px;color:#34d399;font-weight:700"></td>
+            <td style="font-weight:800;color:#38bdf8">Rs. ${Number(e.netSalary || 0).toLocaleString()}</td>
+            <td><button type="button" class="btn btn-primary sal-adj-save" data-id="${esc(e.id)}" style="padding:4px 10px;font-size:.8rem">Save</button></td>
+          </tr>`).join('')}
+        </tbody></table></div>` : '<div style="color:#94a3b8">Is month ka salary data load nahi hua.</div>'}`;
+
+      p.querySelectorAll('.sal-adj-save').forEach(btn => btn.onclick = async () => {
+        const tr = btn.closest('tr');
+        const employeeId = btn.dataset.id;
+        const manualDeduction = Math.max(0, Number(tr.querySelector('.sal-ded-in').value) || 0);
+        const manualAddup = Math.max(0, Number(tr.querySelector('.sal-add-in').value) || 0);
+        btn.disabled = true; btn.textContent = '...';
+        try {
+          await fetchJson('/api/salary/set-adjustment', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ employeeId, month, manualDeduction, manualAddup })
+          });
+          toast('✅ Deduction / Add-Up saved! Net Salary updated.', 'success');
+          if (typeof window.loadSalarySheet === 'function') window.loadSalarySheet(month, true);
+        } catch (err) {
+          toast(err.message || 'Save failed', 'error');
+        } finally {
+          btn.disabled = false; btn.textContent = 'Save';
+        }
+      });
+    } catch (e) { /* ignore */ }
+  }
+  if (typeof window.loadSalarySheet === 'function') {
+    const origSal = window.loadSalarySheet;
+    window.loadSalarySheet = async function (monthOverride) {
+      const r = await origSal.apply(this, arguments);
+      loadSalaryAdjustmentsPanel(monthOverride);
+      return r;
+    };
+  }
+
   /* ------------------------------------ Admin: duplicate bill approvals */
   async function loadDupRequests() {
     if (!isAdminNow()) return;

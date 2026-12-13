@@ -222,6 +222,14 @@ async function handle({ path, method, body, query, passcode }) {
     return { status: 200, body: { success: true } };
   }
 
+  if (path === 'salary/set-adjustment' && method === 'POST') {
+    if (!(await isAdmin(passcode))) return { status: 401, body: { error: 'Unauthorized' } };
+    const { employeeId, month, manualDeduction, manualAddup, note } = body;
+    if (!employeeId || !month) return { status: 400, body: { error: 'employeeId and month are required' } };
+    const adjustment = await db.setManualSalaryAdjustment(employeeId, month, { manualDeduction, manualAddup, note }, 'Admin');
+    return { status: 200, body: { success: true, adjustment } };
+  }
+
   if (path === 'late-tracker' && method === 'GET') {
     const admin = await isAdmin(passcode);
     const date = admin && query.date ? String(query.date) : todayPkt();

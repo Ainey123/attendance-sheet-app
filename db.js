@@ -2354,7 +2354,7 @@ const db = {
 
   // --- Form Submissions ---
   async getFormSubmissions(employeeId = null, formType = null) {
-    const internalTypes = ['manual_present_days', 'manual_sunday_bonus', 'material_sheet', 'whatsapp_settings', 'onboarding_docs', 'bill_dup_req'];
+    const internalTypes = ['manual_present_days', 'manual_sunday_bonus', 'material_sheet', 'whatsapp_settings', 'onboarding_docs', 'bill_dup_req', 'manual_salary_adjustment'];
     if (useLocalFallback) {
       const data = loadLocalData();
       let records = data.formSubmissions || [];
@@ -2374,7 +2374,8 @@ const db = {
           .neq('formType', 'material_sheet')
           .neq('formType', 'whatsapp_settings')
           .neq('formType', 'onboarding_docs')
-          .neq('formType', 'bill_dup_req');
+          .neq('formType', 'bill_dup_req')
+          .neq('formType', 'manual_salary_adjustment');
       }
 
       const { data, error } = await query;
@@ -3649,6 +3650,83 @@ const db = {
     return await this.generateSalary(employeeId, month);
   },
 
+
+  async getManualSalaryAdjustments(month) {
+    const map = {};
+    if (!month) return map;
+    const targetMonth = String(month).trim();
+    if (useLocalFallback) {
+      const data = loadLocalData();
+      (data.formSubmissions || []).forEach(s => {
+        if (s && s.formType === 'manual_salary_adjustment' && s.formData && s.formData.month === targetMonth) {
+          map[s.employeeId] = {
+            manualDeduction: Math.max(0, Number(s.formData.manualDeduction) || 0),
+            manualAddup: Math.max(0, Number(s.formData.manualAddup) || 0),
+            note: s.formData.note || '',
+            editedBy: s.formData.editedBy || 'Admin',
+            editedAt: s.formData.editedAt || s.submittedAt
+          };
+        }
+      });
+      return map;
+    }
+    try {
+      const { data, error } = await supabase
+        .from('form_submissions')
+        .select('id, employeeId, formData, submittedAt')
+        .eq('formType', 'manual_salary_adjustment');
+      if (!error && Array.isArray(data)) {
+        data.forEach(s => {
+          if (s && s.formData && s.formData.month === targetMonth) {
+            map[s.employeeId] = {
+              manualDeduction: Math.max(0, Number(s.formData.manualDeduction) || 0),
+              manualAddup: Math.max(0, Number(s.formData.manualAddup) || 0),
+              note: s.formData.note || '',
+              editedBy: s.formData.editedBy || 'Admin',
+              editedAt: s.formData.editedAt || s.submittedAt
+            };
+          }
+        });
+      }
+    } catch (e) {
+      console.warn('getManualSalaryAdjustments warning:', e.message);
+    }
+    return map;
+  },
+
+  async setManualSalaryAdjustment(employeeId, month, { manualDeduction = 0, manualAddup = 0, note = '' } = {}, editedBy = 'Admin') {
+    if (!employeeId || !month) throw new Error('employeeId and month are required');
+    const cleanDed = Math.round(Math.max(0, Number(manualDeduction) || 0) * 100) / 100;
+    const cleanAdd = Math.round(Math.max(0, Number(manualAddup) || 0) * 100) / 100;
+    const recordId = `saladj_${employeeId}_${month}`;
+    const nowIso = new Date().toISOString();
+    const emps = await this.getEmployees(true).catch(() => []);
+    const emp = (emps || []).find(e => e.id === employeeId);
+    const payload = {
+      id: recordId,
+      employeeId,
+      employeeName: emp ? emp.name : employeeId,
+      formType: 'manual_salary_adjustment',
+      formData: { month, manualDeduction: cleanDed, manualAddup: cleanAdd, note: String(note || '').trim(), editedBy, editedAt: nowIso },
+      submittedAt: nowIso
+    };
+    // Mirror locally
+    try {
+      const local = loadLocalData();
+      local.formSubmissions = local.formSubmissions || [];
+      const idx = local.formSubmissions.findIndex(r => r.id === recordId);
+      if (idx >= 0) local.formSubmissions[idx] = payload;
+      else local.formSubmissions.push(payload);
+      saveLocalData(local);
+    } catch (e) {}
+
+    if (!useLocalFallback) {
+      const { error } = await supabase.from('form_submissions').upsert([payload], { onConflict: 'id' });
+      if (error) throw new Error(error.message || 'Failed to save salary adjustment');
+    }
+    return payload.formData;
+  },
+
   async generateSalary(employeeId, month, cachedAttendance = null, cachedEmployees = null, cachedWorkRecords = null) {
     if (!month || !/^\d{4}-\d{2}$/.test(month)) {
       const now = new Date();
@@ -3819,8 +3897,12 @@ const db = {
     const lateDaysDeducted = Math.floor(lateCount / 4);
     const lateDeductionAmount = Math.round(lateDaysDeducted * perDaySalary * 100) / 100;
 
-    // NetSalary = GrossEarnedSalary - Expenses - LateDeductions
-    const netSalary = Math.max(0, Math.round((earnedSalary - totalExpenses - lateDeductionAmount) * 100) / 100);
+    const adjMap = await this.getManualSalaryAdjustments(month).catch(() => ({}));
+    const empAdj = adjMap[employeeId] || {};
+    const manualDeduction = Math.max(0, Number(empAdj.manualDeduction) || 0);
+    const manualAddup = Math.max(0, Number(empAdj.manualAddup) || 0);
+    // NetSalary = GrossEarnedSalary - Expenses - LateDeductions - ManualDeduction + ManualAddup
+    const netSalary = Math.max(0, Math.round((earnedSalary - totalExpenses - lateDeductionAmount - manualDeduction + manualAddup) * 100) / 100);
 
     Object.assign(salRec, {
       employeeName: emp ? emp.name : salRec.employeeName,
@@ -3852,6 +3934,8 @@ const db = {
       lateDaysDeducted,
       lateDeductionAmount,
       totalLateMinutes,
+      manualDeduction,
+      manualAddup,
       netSalary,
       generatedAt: new Date().toISOString()
     });
@@ -5176,6 +5260,9 @@ const db = {
     }
 
     const records = [];
+    const manualAdjMap = await this.getManualSalaryAdjustments(month).catch(() => ({}));
+    let totalManualDeductions = 0;
+    let totalManualAddups = 0;
     let totalBaseSalary = 0;
     let totalAppCredits = 0;
     let totalBankCredits = 0;
@@ -5642,7 +5729,12 @@ const db = {
       const lateDaysDeducted = Math.floor(lateCount / 4);
       const lateDeductionAmount = Math.round(lateDaysDeducted * perDaySalary * 100) / 100;
 
-      const netSalary = Math.max(0, Math.round((earnedSalary - effectiveExpense - lateDeductionAmount) * 100) / 100);
+      const empAdj = manualAdjMap[empId] || {};
+      const manualDeduction = Math.max(0, Number(empAdj.manualDeduction) || 0);
+      const manualAddup = Math.max(0, Number(empAdj.manualAddup) || 0);
+      totalManualDeductions += manualDeduction;
+      totalManualAddups += manualAddup;
+      const netSalary = Math.max(0, Math.round((earnedSalary - effectiveExpense - lateDeductionAmount - manualDeduction + manualAddup) * 100) / 100);
 
       // Bank statement credits from Accounts PDF
       const pdfVr = bankCreditsMap[empId] || null;
@@ -5718,6 +5810,9 @@ const db = {
         approvedBy,
         approvedAt,
         effectiveExpense,
+        manualDeduction,
+        manualAddup,
+        manualAdjustmentNote: empAdj.note || '',
         netSalary,
         bankCredits,
         bankDifference,

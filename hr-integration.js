@@ -53,6 +53,21 @@ async function handleHrIntegrationRoute({ method, path, url, query = {}, headers
       return { status: 200, body: { success: true, late, docs } };
     }
 
+    // 0b. Manual Salary Adjustment (Deduction / Add-Up) from HR Admin
+    if (cleanPath === 'integration/hr/salary-adjustment' && method === 'POST') {
+      const { employeeId, month, manualDeduction, manualAddup, note, editedBy } = body || {};
+      if (!employeeId || !month) {
+        return { status: 400, body: { success: false, error: 'employeeId and month are required' } };
+      }
+      const adjustment = await db.setManualSalaryAdjustment(
+        employeeId,
+        month,
+        { manualDeduction, manualAddup, note },
+        editedBy || 'HR Admin'
+      );
+      return { status: 200, body: { success: true, adjustment } };
+    }
+
     // 1. GET /api/integration/hr/overview (Fast: <1s — fetches roster, today's attendance & forms)
     if (cleanPath === 'integration/hr/overview' && method === 'GET') {
       const now = new Date();
