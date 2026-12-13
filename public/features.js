@@ -432,9 +432,17 @@
       const emps = (rep && (rep.employees || rep.employeeReports)) || [];
       p.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.6rem">
-          <h3 style="margin:0">💰 Manual Salary Adjustments — Deduction (−) &amp; Add-Up (+) <small style="color:#94a3b8">(${esc(month)})</small></h3>
-          <span style="font-size:.8rem;color:#94a3b8">Deduction Net Salary se minus hoti hai; Add-Up Net Salary me plus hota hai.</span>
+          <h3 style="margin:0">💰 Manual Salary Sheet Upload &amp; Adjustments <small style="color:#94a3b8">(${esc(month)})</small></h3>
+          <div style="display:flex;gap:.45rem;flex-wrap:wrap;align-items:center">
+            <button type="button" class="btn" id="sal-dl-tpl" style="font-size:.8rem">⬇ Sample Template (.xlsx)</button>
+            <label class="btn btn-primary" style="font-size:.8rem;cursor:pointer;margin:0">
+              📤 Upload Salary Sheet (.xlsx / .csv)
+              <input type="file" id="sal-upload-input" accept=".xlsx,.xls,.csv" style="display:none">
+            </label>
+          </div>
         </div>
+        <div id="sal-import-preview" style="display:none;margin-bottom:.8rem;padding:.75rem;border-radius:8px;background:rgba(14,165,233,.1);border:1px solid rgba(56,189,248,.4)"></div>
+        <div style="font-size:.8rem;color:#94a3b8;margin-bottom:.5rem">Excel/CSV upload karein ya neeche manually Deduction (−) / Add-Up (+) edit karein — Net Salary khud calculate ho gi.</div>
         ${emps.length ? `<div class="table-container" style="overflow-x:auto;max-height:320px"><table class="data-table" style="width:100%"><thead><tr>
           <th>Employee</th><th>Earned</th><th>Deduction (− Rs.)</th><th>Add-Up (+ Rs.)</th><th>Net Payable</th><th>Save</th></tr></thead><tbody>
           ${emps.map(e => `<tr data-sal-emp="${esc(e.id)}">
@@ -446,6 +454,138 @@
             <td><button type="button" class="btn btn-primary sal-adj-save" data-id="${esc(e.id)}" style="padding:4px 10px;font-size:.8rem">Save</button></td>
           </tr>`).join('')}
         </tbody></table></div>` : '<div style="color:#94a3b8">Is month ka salary data load nahi hua.</div>'}`;
+
+      // Download ready-to-fill Excel template pre-populated with current employees
+      const tplBtn = p.querySelector('#sal-dl-tpl');
+      if (tplBtn) tplBtn.onclick = () => {
+        const cols = [
+          { key: 'employeeName', label: 'Employee Name' },
+          { key: 'basicSalary', label: 'Basic Salary' },
+          { key: 'presentDays', label: 'Present Days' },
+          { key: 'sundayBonus', label: 'Sunday Bonus' },
+          { key: 'deduction', label: 'Deduction' },
+          { key: 'addup', label: 'Add-Up' },
+          { key: 'note', label: 'Note' }
+        ];
+        const tplRows = emps.map(e => ({
+          employeeName: e.name,
+          basicSalary: Number(e.basicSalary || 0),
+          presentDays: e.presentDays ?? '',
+          sundayBonus: Number(e.sundayBonus || 0),
+          deduction: Number(e.manualDeduction || 0),
+          addup: Number(e.manualAddup || 0),
+          note: e.manualAdjustmentNote || ''
+        }));
+        downloadTable('Salary_Template_' + month, cols, tplRows, 'xlsx', 'Salary_Upload_Template_' + month);
+      };
+
+      // Parse uploaded Excel (.xlsx) or CSV sheet and show live preview -> Generate Salaries
+      const parseSalaryRow = (raw) => {
+        const pick = (patterns) => {
+          for (const k of Object.keys(raw)) {
+            const nk = String(k).toLowerCase().replace(/[^a-z0-9]/g, '');
+            if (patterns.some(pt => nk === pt || nk.includes(pt))) {
+              const v = raw[k];
+              if (v !== undefined && v !== null && String(v).trim() !== '') return v;
+            }
+          }
+          return '';
+        };
+        return {
+          employeeId: pick(['employeeid', 'empid']),
+          employeeName: String(pick(['employeename', 'staffname', 'employee', 'name']) || '').trim(),
+          basicSalary: pick(['basicsalary', 'basic', 'salary']),
+          presentDays: pick(['presentdays', 'present', 'days']),
+          sundayBonus: pick(['sundaybonus', 'sunday', 'bonus']),
+          deduction: pick(['deduction', 'deduct', 'minus']),
+          addup: pick(['addup', 'addition', 'allowance', 'extra', 'plus']),
+          note: String(pick(['note', 'remark', 'reason']) || '').trim()
+        };
+      };
+      const parseCsvText = (text) => {
+        const lines = text.replace(/\r/g, '').split('\n').filter(l => l.trim());
+        if (lines.length < 2) return [];
+        const splitLine = (line) => {
+          const out = []; let cur = '', q = false;
+          for (let i = 0; i < line.length; i++) {
+            const ch = line[i];
+            if (ch === '"') { if (q && line[i + 1] === '"') { cur += '"'; i++; } else q = !q; }
+            else if (ch === ',' && !q) { out.push(cur.trim()); cur = ''; }
+            else cur += ch;
+          }
+          out.push(cur.trim());
+          return out;
+        };
+        const headers = splitLine(lines[0]);
+        return lines.slice(1).map(l => {
+          const vals = splitLine(l); const obj = {};
+          headers.forEach((h, i) => { obj[h] = vals[i] ?? ''; });
+          return parseSalaryRow(obj);
+        }).filter(r => r.employeeName || r.employeeId);
+      };
+      const upInput = p.querySelector('#sal-upload-input');
+      const prevBox = p.querySelector('#sal-import-preview');
+      if (upInput) upInput.onchange = async (ev) => {
+        const file = ev.target.files && ev.target.files[0];
+        if (!file) return;
+        try {
+          let parsed = [];
+          if (/\.csv$/i.test(file.name)) {
+            parsed = parseCsvText(await file.text());
+          } else if (typeof ExcelJS !== 'undefined') {
+            const wb = new ExcelJS.Workbook();
+            await wb.xlsx.load(await file.arrayBuffer());
+            const ws = wb.worksheets[0];
+            if (ws) {
+              let headers = [];
+              ws.eachRow((row, rIdx) => {
+                const vals = row.values.slice(1).map(v => (v && typeof v === 'object' && v.result !== undefined) ? v.result : (v ?? ''));
+                if (rIdx === 1) { headers = vals.map(h => String(h || '').trim()); return; }
+                const obj = {};
+                headers.forEach((h, i) => { if (h) obj[h] = vals[i] ?? ''; });
+                const rec = parseSalaryRow(obj);
+                if (rec.employeeName || rec.employeeId) parsed.push(rec);
+              });
+            }
+          } else {
+            return toast('Excel library load nahi hui, CSV file upload karein', 'error');
+          }
+          if (!parsed.length) return toast('Sheet me koi employee rows nahi mili', 'error');
+          prevBox.style.display = 'block';
+          prevBox.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.5rem">
+              <strong>📄 Preview (${parsed.length} rows from ${esc(file.name)})</strong>
+              <div style="display:flex;gap:.4rem">
+                <button type="button" class="btn btn-primary" id="sal-confirm-import">✅ Generate Salaries (${parsed.length})</button>
+                <button type="button" class="btn" id="sal-cancel-import">Cancel</button>
+              </div>
+            </div>
+            <div style="max-height:180px;overflow:auto"><table class="data-table" style="width:100%;font-size:.8rem"><thead><tr>
+              <th>Employee</th><th>Basic</th><th>Present</th><th>Sunday</th><th>Deduction</th><th>Add-Up</th></tr></thead><tbody>
+              ${parsed.slice(0, 40).map(r => `<tr><td>${esc(r.employeeName || r.employeeId)}</td><td>${esc(r.basicSalary)}</td><td>${esc(r.presentDays)}</td><td>${esc(r.sundayBonus)}</td><td>${esc(r.deduction)}</td><td>${esc(r.addup)}</td></tr>`).join('')}
+            </tbody></table></div>`;
+          prevBox.querySelector('#sal-cancel-import').onclick = () => { prevBox.style.display = 'none'; upInput.value = ''; };
+          prevBox.querySelector('#sal-confirm-import').onclick = async (e2) => {
+            const b = e2.target; b.disabled = true; b.textContent = 'Generating...';
+            try {
+              const res = await fetchJson('/api/salary/import-sheet', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ month, rows: parsed })
+              });
+              prevBox.style.display = 'none'; upInput.value = '';
+              const extra = (res.unmatched && res.unmatched.length) ? ` | Unmatched: ${res.unmatched.join(', ')}` : '';
+              toast(`✅ ${res.importedCount} employee(s) ki salary generate ho gayi!${extra}`, 'success');
+              if (typeof window.loadSalarySheet === 'function') window.loadSalarySheet(month, true);
+            } catch (err) {
+              toast(err.message || 'Import failed', 'error');
+              b.disabled = false; b.textContent = `✅ Generate Salaries (${parsed.length})`;
+            }
+          };
+        } catch (err) {
+          toast('File read error: ' + err.message, 'error');
+        }
+      };
 
       p.querySelectorAll('.sal-adj-save').forEach(btn => btn.onclick = async () => {
         const tr = btn.closest('tr');

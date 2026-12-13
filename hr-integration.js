@@ -68,6 +68,14 @@ async function handleHrIntegrationRoute({ method, path, url, query = {}, headers
       return { status: 200, body: { success: true, adjustment } };
     }
 
+    // 0c. Manual Salary Sheet Upload (Excel/CSV) -> Auto-Generate Salaries from HR Admin
+    if (cleanPath === 'integration/hr/salary-import' && method === 'POST') {
+      const features = require('./features');
+      const { month, rows, editedBy } = body || {};
+      const out = await features.importSalarySheet(month, rows, editedBy || 'HR Admin (Sheet Upload)');
+      return { status: 200, body: out };
+    }
+
     // 1. GET /api/integration/hr/overview (Fast: <1s — fetches roster, today's attendance & forms)
     if (cleanPath === 'integration/hr/overview' && method === 'GET') {
       const now = new Date();

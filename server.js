@@ -51,7 +51,7 @@ app.use('/api', async (req, res, next) => {
       if (dup) return res.status(dup.status).json(dup.body);
       return next();
     }
-    if (!/^(late-tracker|onboarding\/|bills\/duplicate-requests|salary\/set-adjustment)/.test(p)) return next();
+    if (!/^(late-tracker|onboarding\/|bills\/duplicate-requests|salary\/set-adjustment|salary\/import-sheet)/.test(p)) return next();
     const out = await features.handle({
       path: p, method: req.method, body: req.body, query: req.query,
       passcode: req.headers['x-admin-passcode'] || req.query.passcode || ''

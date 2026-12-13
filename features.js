@@ -200,6 +200,70 @@ async function dupRequests() {
   return (list || []).map(r => ({ id: r.id, employeeId: r.employeeId, employeeName: r.employeeName, submittedAt: r.submittedAt, ...r.formData }));
 }
 
+async function importSalarySheet(month, rows = [], editedBy = 'Admin (Sheet Upload)') {
+  if (!month || !/^\d{4}-\d{2}$/.test(String(month).trim())) {
+    throw new Error('Valid month (YYYY-MM) is required');
+  }
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error('Salary sheet me koi valid rows nahi mili');
+  }
+  const emps = await db.getEmployees(false).catch(() => []);
+  const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const findEmp = (row) => {
+    if (row.employeeId) {
+      const byId = emps.find(e => e.id === String(row.employeeId).trim());
+      if (byId) return byId;
+    }
+    const target = norm(row.employeeName || row.name);
+    if (!target) return null;
+    return emps.find(e => norm(e.name) === target)
+      || emps.find(e => norm(e.name).includes(target) || target.includes(norm(e.name)))
+      || null;
+  };
+  const numOrNull = (v) => {
+    if (v === undefined || v === null || String(v).trim() === '') return null;
+    const cleaned = String(v).replace(/[,Rs.\s]/gi, '');
+    const n = Number(cleaned);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  };
+
+  const updated = [];
+  const unmatched = [];
+  for (const row of rows) {
+    const emp = findEmp(row);
+    if (!emp) {
+      const label = String(row.employeeName || row.name || row.employeeId || '').trim();
+      if (label) unmatched.push(label);
+      continue;
+    }
+    const basic = numOrNull(row.basicSalary);
+    const present = numOrNull(row.presentDays);
+    const sunday = numOrNull(row.sundayBonus);
+    const ded = numOrNull(row.deduction ?? row.manualDeduction);
+    const add = numOrNull(row.addup ?? row.manualAddup);
+    const note = String(row.note || '').trim();
+
+    if (basic !== null) await db.setSalaryBasic(emp.id, month, basic);
+    if (present !== null) await db.setManualPresentDays(emp.id, month, present, editedBy);
+    if (sunday !== null) await db.setManualSundayBonus(emp.id, month, sunday, editedBy);
+    if (ded !== null || add !== null || note) {
+      await db.setManualSalaryAdjustment(emp.id, month, {
+        manualDeduction: ded !== null ? ded : 0,
+        manualAddup: add !== null ? add : 0,
+        note
+      }, editedBy);
+    }
+    const generated = await db.generateSalary(emp.id, month).catch(() => null);
+    updated.push({
+      employeeId: emp.id,
+      employeeName: emp.name,
+      basicSalary: generated ? generated.basicSalary : basic,
+      netSalary: generated ? generated.netSalary : null
+    });
+  }
+  return { success: true, month, importedCount: updated.length, updated, unmatched };
+}
+
 async function handle({ path, method, body, query, passcode }) {
   body = body || {}; query = query || {};
 
@@ -220,6 +284,13 @@ async function handle({ path, method, body, query, passcode }) {
       ? '\u2705 Aap ki Duplicate Bill ki Approval mil gayi hai. Ab aap bill dobara attach kar sakte hain.'
       : '\u274C Aap ki Duplicate Bill ki Approval reject ho gayi hai.', null);
     return { status: 200, body: { success: true } };
+  }
+
+  if (path === 'salary/import-sheet' && method === 'POST') {
+    if (!(await isAdmin(passcode))) return { status: 401, body: { error: 'Unauthorized' } };
+    const { month, rows } = body || {};
+    const out = await importSalarySheet(month, rows, 'Admin (Sheet Upload)');
+    return { status: 200, body: out };
   }
 
   if (path === 'salary/set-adjustment' && method === 'POST') {
@@ -293,4 +364,4 @@ async function onboardingGate(employeeId) {
   }
 }
 
-module.exports = { billDuplicateGate, onboardingRows, getDocument, handle, onboardingGate, lateList, fmtDuty, ONBOARDING_TYPE };
+module.exports = { billDuplicateGate, importSalarySheet, onboardingRows, getDocument, handle, onboardingGate, lateList, fmtDuty, ONBOARDING_TYPE };
