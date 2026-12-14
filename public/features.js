@@ -402,6 +402,110 @@
     } catch (e) { /* ignore */ }
   }
 
+  // Lightbox preview modal for CV & ID Card pictures
+  function openDocPreviewModal(title, dataUrl, fileName) {
+    let m = document.getElementById('modal-doc-preview');
+    if (!m) {
+      m = document.createElement('div');
+      m.id = 'modal-doc-preview';
+      m.className = 'modal-overlay';
+      m.style.zIndex = 10030;
+      document.body.appendChild(m);
+    }
+    const isImg = /^data:image\//i.test(dataUrl);
+    m.classList.remove('hidden');
+    m.innerHTML = `
+      <div class="modal-content" style="max-width:760px;width:94%;max-height:90vh;overflow:auto;background:#0f172a;border:1px solid #38bdf8;border-radius:14px;padding:1.2rem;color:#f1f5f9">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;margin-bottom:.8rem">
+          <h3 style="margin:0;font-size:1.05rem">${esc(title)}</h3>
+          <div style="display:flex;gap:.5rem">
+            <button type="button" class="btn btn-primary" id="doc-prev-dl">⬇ Download</button>
+            <button type="button" class="btn" id="doc-prev-close">✕ Close</button>
+          </div>
+        </div>
+        ${isImg
+          ? `<img src="${dataUrl}" alt="${esc(title)}" style="max-width:100%;max-height:70vh;display:block;margin:0 auto;border-radius:8px;border:1px solid rgba(255,255,255,.15)">`
+          : `<iframe src="${dataUrl}" style="width:100%;height:70vh;border:1px solid rgba(255,255,255,.15);border-radius:8px;background:#fff"></iframe>`}
+      </div>`;
+    m.querySelector('#doc-prev-dl').onclick = () => saveDataUrl(dataUrl, fileName || 'document');
+    m.querySelector('#doc-prev-close').onclick = () => m.classList.add('hidden');
+  }
+
+  async function fetchAndShowDoc(empId, empName, field, downloadOnly) {
+    try {
+      const doc = await fetchJson(`/api/onboarding/document?employeeId=${encodeURIComponent(empId)}&field=${field}`);
+      if (downloadOnly) return saveDataUrl(doc.dataUrl, doc.name);
+      openDocPreviewModal(`${empName} — ${field === 'idCopy' ? 'ID Card Picture' : 'CV'}`, doc.dataUrl, doc.name);
+    } catch (er) {
+      toast(er.message || 'Document load failed', 'error');
+    }
+  }
+
+  // Show all login-submitted onboarding documents (CV + ID Card picture) inside Form Submissions tab too!
+  async function loadOnboardingInFormsTab() {
+    if (!isAdminNow()) return;
+    const tab = document.getElementById('tab-forms');
+    if (!tab) return;
+    let p = document.getElementById('admin-forms-onboarding-panel');
+    if (!p) {
+      p = document.createElement('div');
+      p.id = 'admin-forms-onboarding-panel';
+      p.className = 'panel';
+      p.style.cssText = 'margin:0 0 1.25rem;border:1px solid rgba(56,189,248,.45);';
+      const dataPanel = tab.querySelector('.data-panel');
+      if (dataPanel) tab.insertBefore(p, dataPanel);
+      else tab.appendChild(p);
+    }
+    try {
+      const d = await fetchJson('/api/onboarding/admin');
+      const submitted = (d.rows || []).filter(r => r.status === 'SUBMITTED');
+      const rows = submitted.map(r => ({
+        ...r,
+        cvText: r.hasCv ? 'Submitted' : 'No',
+        idText: r.hasIdCopy ? 'Submitted' : 'No',
+        submittedAt: r.submittedAt ? new Date(r.submittedAt).toLocaleString() : ''
+      }));
+      p.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem">
+          <div>
+            <h3 style="margin:0;color:#38bdf8">📄 Login Submitted Forms — CV &amp; ID Card Pictures <small style="color:#94a3b8">(Submitted: ${submitted.length} / ${d.total})</small></h3>
+            <div style="font-size:.8rem;color:#94a3b8">Jo employees ne login karte waqt Name, Father Name, CNIC, CV aur ID Card picture submit ki thi.</div>
+          </div>
+          <div style="display:flex;gap:.4rem">
+            <button type="button" class="btn" id="forms-onb-xlsx">⬇ Excel</button>
+            <button type="button" class="btn" id="forms-onb-pdf">⬇ PDF</button>
+          </div>
+        </div>
+        ${rows.length ? `<div class="table-container" style="overflow-x:auto;max-height:360px"><table class="data-table" style="width:100%"><thead><tr>
+          <th>Employee</th><th>Submitted Name</th><th>Father Name</th><th>CNIC</th><th>Date</th><th>CV</th><th>ID Card Picture</th></tr></thead><tbody>
+          ${rows.map(r => `<tr>
+            <td><strong>${esc(r.employeeName)}</strong></td>
+            <td>${esc(r.name)}</td>
+            <td>${esc(r.fatherName)}</td>
+            <td>${esc(r.cnic)}</td>
+            <td style="font-size:.78rem">${esc(r.submittedAt)}</td>
+            <td>${r.hasCv ? `<button type="button" class="btn" style="padding:3px 8px;font-size:.78rem" data-fdoc="view|${esc(r.employeeId)}|${esc(r.employeeName)}|cv">👁 View CV</button> <button type="button" class="btn" style="padding:3px 8px;font-size:.78rem" data-fdoc="dl|${esc(r.employeeId)}|${esc(r.employeeName)}|cv">⬇</button>` : '—'}</td>
+            <td>${r.hasIdCopy ? `<button type="button" class="btn" style="padding:3px 8px;font-size:.78rem;border-color:#38bdf8;color:#38bdf8" data-fdoc="view|${esc(r.employeeId)}|${esc(r.employeeName)}|idCopy">🖼 View ID Card</button> <button type="button" class="btn" style="padding:3px 8px;font-size:.78rem" data-fdoc="dl|${esc(r.employeeId)}|${esc(r.employeeName)}|idCopy">⬇</button>` : '—'}</td>
+          </tr>`).join('')}
+        </tbody></table></div>` : '<div style="color:#94a3b8">Abhi kisi employee ne login documents submit nahi kiye.</div>'}`;
+      p.querySelector('#forms-onb-xlsx').onclick = () => downloadTable('Login Submitted Forms', docCols, rows, 'xlsx', 'Login_Submitted_Forms');
+      p.querySelector('#forms-onb-pdf').onclick = () => downloadTable('Login Submitted Forms', docCols, rows, 'pdf', 'Login_Submitted_Forms');
+      p.querySelectorAll('button[data-fdoc]').forEach(btn => btn.onclick = () => {
+        const [mode, id, name, field] = btn.dataset.fdoc.split('|');
+        fetchAndShowDoc(id, name, field, mode === 'dl');
+      });
+    } catch (e) { /* ignore */ }
+  }
+
+  if (typeof window.loadAdminForms === 'function') {
+    const origForms = window.loadAdminForms;
+    window.loadAdminForms = async function () {
+      const r = await origForms.apply(this, arguments);
+      loadOnboardingInFormsTab();
+      return r;
+    };
+  }
+
   // Refresh the admin panels whenever the admin dashboard loads.
   if (typeof window.loadAdminDashboard === 'function') {
     const origDash = window.loadAdminDashboard;
