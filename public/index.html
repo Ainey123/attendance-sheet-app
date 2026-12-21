@@ -2492,6 +2492,35 @@
               </table>
             </div>
 
+            <!-- 2-Partition Category Switcher: Site Bills vs Other Expenses -->
+            <div id="admin-bill-category-partition-bar" style="display: flex; flex-wrap: wrap; gap: 0.65rem; align-items: center; margin-bottom: 1rem; padding: 0.75rem 1rem; border-radius: 10px; background: rgba(15, 23, 42, 0.75); border: 1px solid rgba(56, 189, 248, 0.25);">
+              <span style="font-size: 0.78rem; font-weight: 800; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em;">Bill Partition:</span>
+              <button
+                type="button"
+                id="btn-admin-part-all"
+                onclick="setAdminBillCategoryPartition('ALL')"
+                style="padding: 0.45rem 0.9rem; border-radius: 8px; font-size: 0.82rem; font-weight: 700; cursor: pointer; background: rgba(56,189,248,0.22); border: 1px solid #38bdf8; color: #fff;"
+              >
+                📋 All Bills (<span id="admin-part-all-count">0</span> • <span id="admin-part-all-amt">Rs. 0</span>)
+              </button>
+              <button
+                type="button"
+                id="btn-admin-part-site"
+                onclick="setAdminBillCategoryPartition('SITE')"
+                style="padding: 0.45rem 0.9rem; border-radius: 8px; font-size: 0.82rem; font-weight: 700; cursor: pointer; background: rgba(15,23,42,0.8); border: 1px solid rgba(56,189,248,0.3); color: #7dd3fc;"
+              >
+                🏗️ Site Bills (<span id="admin-part-site-count">0</span> • <span id="admin-part-site-amt">Rs. 0</span>)
+              </button>
+              <button
+                type="button"
+                id="btn-admin-part-other"
+                onclick="setAdminBillCategoryPartition('OTHER_EXPENSES')"
+                style="padding: 0.45rem 0.9rem; border-radius: 8px; font-size: 0.82rem; font-weight: 700; cursor: pointer; background: rgba(15,23,42,0.8); border: 1px solid rgba(251,146,60,0.35); color: #fdba74;"
+              >
+                🧾 Other Expenses (<span id="admin-part-other-count">0</span> • <span id="admin-part-other-amt">Rs. 0</span>)
+              </button>
+            </div>
+
             <!-- Admin Bills Table -->
             <div id="admin-bill-all-table-wrap" class="table-container" style="overflow-x: auto;">
               <table class="data-table" id="admin-bills-table" style="width: 100%; font-size: 0.85rem;">

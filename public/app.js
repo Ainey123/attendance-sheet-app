@@ -8622,6 +8622,46 @@ async function downloadSingleAdminBillPdf(billId) {
   }).from(container).save();
 }
 
+let currentAdminBillPartition = 'ALL'; // ALL | SITE | OTHER_EXPENSES
+
+function getBillMainCategory(bill) {
+  if (!bill) return 'SITE';
+  const rawCat = String(bill.billCategory || '').toUpperCase().trim();
+  if (rawCat === 'OTHER_EXPENSES') return 'OTHER_EXPENSES';
+  if (rawCat === 'SITE') return 'SITE';
+  const desc = String(bill.description || '').toUpperCase();
+  const site = String(bill.siteName || '').toLowerCase().trim();
+  if (desc.includes('[OTHER_EXPENSES]') || site.startsWith('other expenses')) {
+    return 'OTHER_EXPENSES';
+  }
+  return 'SITE';
+}
+
+function setAdminBillCategoryPartition(part) {
+  currentAdminBillPartition = part === 'SITE' || part === 'OTHER_EXPENSES' ? part : 'ALL';
+  const allBtn = document.getElementById('btn-admin-part-all');
+  const siteBtn = document.getElementById('btn-admin-part-site');
+  const otherBtn = document.getElementById('btn-admin-part-other');
+
+  if (allBtn) {
+    allBtn.style.background = currentAdminBillPartition === 'ALL' ? 'rgba(56,189,248,0.25)' : 'rgba(15,23,42,0.8)';
+    allBtn.style.borderColor = currentAdminBillPartition === 'ALL' ? '#38bdf8' : 'rgba(148,163,184,0.3)';
+    allBtn.style.color = currentAdminBillPartition === 'ALL' ? '#fff' : '#cbd5e1';
+  }
+  if (siteBtn) {
+    siteBtn.style.background = currentAdminBillPartition === 'SITE' ? 'rgba(14,165,233,0.32)' : 'rgba(15,23,42,0.8)';
+    siteBtn.style.borderColor = currentAdminBillPartition === 'SITE' ? '#38bdf8' : 'rgba(56,189,248,0.3)';
+    siteBtn.style.color = currentAdminBillPartition === 'SITE' ? '#fff' : '#7dd3fc';
+  }
+  if (otherBtn) {
+    otherBtn.style.background = currentAdminBillPartition === 'OTHER_EXPENSES' ? 'rgba(249,115,22,0.32)' : 'rgba(15,23,42,0.8)';
+    otherBtn.style.borderColor = currentAdminBillPartition === 'OTHER_EXPENSES' ? '#fb923c' : 'rgba(251,146,60,0.35)';
+    otherBtn.style.color = currentAdminBillPartition === 'OTHER_EXPENSES' ? '#fff' : '#fdba74';
+  }
+  renderAdminBillsTable();
+}
+window.setAdminBillCategoryPartition = setAdminBillCategoryPartition;
+
 function renderAdminBillsTable() {
   const tbody = document.querySelector('#admin-bills-table tbody');
   if (!tbody) return;
@@ -8689,6 +8729,32 @@ function renderAdminBillsTable() {
         (billDateStr && billDateStr.toLowerCase().includes(query)) ||
         (b.status && b.status.toLowerCase().includes(query));
     });
+  }
+
+  // Update 2-Partition Counters (All / Site Bills / Other Expenses) BEFORE applying partition filter
+  const sitePartitionBills = filtered.filter(b => getBillMainCategory(b) === 'SITE');
+  const otherPartitionBills = filtered.filter(b => getBillMainCategory(b) === 'OTHER_EXPENSES');
+  const sumAmt = (arr) => arr.reduce((s, x) => s + (Number(x.totalClaimedAmount || x.claimedAmount || 0)), 0);
+
+  const elAllC = document.getElementById('admin-part-all-count');
+  const elAllA = document.getElementById('admin-part-all-amt');
+  const elSiteC = document.getElementById('admin-part-site-count');
+  const elSiteA = document.getElementById('admin-part-site-amt');
+  const elOtherC = document.getElementById('admin-part-other-count');
+  const elOtherA = document.getElementById('admin-part-other-amt');
+
+  if (elAllC) elAllC.innerText = filtered.length;
+  if (elAllA) elAllA.innerText = 'Rs. ' + sumAmt(filtered).toLocaleString();
+  if (elSiteC) elSiteC.innerText = sitePartitionBills.length;
+  if (elSiteA) elSiteA.innerText = 'Rs. ' + sumAmt(sitePartitionBills).toLocaleString();
+  if (elOtherC) elOtherC.innerText = otherPartitionBills.length;
+  if (elOtherA) elOtherA.innerText = 'Rs. ' + sumAmt(otherPartitionBills).toLocaleString();
+
+  // Apply selected 2-category partition (SITE vs OTHER_EXPENSES)
+  if (currentAdminBillPartition === 'SITE') {
+    filtered = sitePartitionBills;
+  } else if (currentAdminBillPartition === 'OTHER_EXPENSES') {
+    filtered = otherPartitionBills;
   }
 
   // 2. Compute dynamic stats on filtered set (Total, Pending, Verified, Approved, Rejected, Duplicates)
@@ -8893,9 +8959,15 @@ function renderAdminBillsTable() {
         syncBadgeHtml = `<div style="margin-top:3px; font-size:0.7rem; color:#94a3b8;">🔓 UNLINKED</div>`;
       }
 
+      const billMainCat = getBillMainCategory(bill);
+      const catPartitionBadgeHtml = billMainCat === 'OTHER_EXPENSES'
+        ? `<div style="margin-top:3px;"><span style="font-size:0.68rem; font-weight:800; padding:1px 6px; border-radius:999px; background:rgba(251,146,60,0.2); border:1px solid rgba(251,146,60,0.5); color:#fdba74;">🧾 Other Expenses</span></div>`
+        : `<div style="margin-top:3px;"><span style="font-size:0.68rem; font-weight:800; padding:1px 6px; border-radius:999px; background:rgba(56,189,248,0.18); border:1px solid rgba(56,189,248,0.45); color:#7dd3fc;">🏗️ Site</span></div>`;
+
       tr.innerHTML = `
         <td>
           <strong style="color:#38bdf8;">${bill.billNumber}</strong>
+          ${catPartitionBadgeHtml}
           ${syncBadgeHtml}
           ${dupBadgeHtml}
         </td>
