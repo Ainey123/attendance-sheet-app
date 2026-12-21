@@ -843,7 +843,39 @@
           </div>
 
           <form id="form-submit-bill" onsubmit="return false;">
-            
+
+            <!-- FIRST STEP — MANDATORY 2-CATEGORY SELECTOR: SITE vs OTHER EXPENSES -->
+            <div id="bill-main-category-panel" style="background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 12px; padding: 1.25rem; margin-bottom: 1.5rem;">
+              <div style="margin-bottom: 0.85rem;">
+                <h4 style="font-size: 1.05rem; color: #fff; margin: 0 0 0.25rem;">
+                  1. Select Bill Category <span style="color: #ef4444;">*</span>
+                </h4>
+                <p class="text-muted" style="font-size: 0.84rem; margin: 0;">Pehle category choose karein — aapka bill isi category mein save hoga.</p>
+              </div>
+              <input type="hidden" id="bill-main-category-value" value="">
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem;">
+                <button
+                  type="button"
+                  id="btn-bill-cat-site"
+                  onclick="selectBillMainCategory('SITE')"
+                  style="text-align: left; padding: 1rem 1.15rem; border-radius: 10px; border: 2px solid rgba(56, 189, 248, 0.35); background: rgba(15, 23, 42, 0.85); color: #f8fafc; cursor: pointer; transition: all 0.15s ease;"
+                >
+                  <div style="font-size: 1.05rem; font-weight: 800; color: #38bdf8; margin-bottom: 0.25rem;">🏗️ Site</div>
+                  <div style="font-size: 0.8rem; color: #94a3b8;">Project / Site Expenses (Material, Labour, Transport, Accommodation, Ticket)</div>
+                </button>
+                <button
+                  type="button"
+                  id="btn-bill-cat-other"
+                  onclick="selectBillMainCategory('OTHER_EXPENSES')"
+                  style="text-align: left; padding: 1rem 1.15rem; border-radius: 10px; border: 2px solid rgba(251, 146, 60, 0.35); background: rgba(15, 23, 42, 0.85); color: #f8fafc; cursor: pointer; transition: all 0.15s ease;"
+                >
+                  <div style="font-size: 1.05rem; font-weight: 800; color: #fb923c; margin-bottom: 0.25rem;">🧾 Other Expenses</div>
+                  <div style="font-size: 0.8rem; color: #94a3b8;">Office / General / Misc Expenses (Non-Site Bills)</div>
+                </button>
+              </div>
+              <div id="bill-main-category-selected-hint" class="hidden" style="margin-top: 0.75rem; font-size: 0.82rem; font-weight: 700; color: #4ade80;"></div>
+            </div>
+
             <!-- STEP 0 — AUTHORITATIVE COMPLAINT / TICKET LOOKUP (ACCOUNTS INTEGRATION) -->
             <div id="bill-ticket-lookup-panel" style="background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 12px; padding: 1.25rem; margin-bottom: 1.5rem;">
               <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.85rem;">

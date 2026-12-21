@@ -7371,6 +7371,69 @@ function removeBillAttachment(idx) {
 }
 
 let isSubmittingBill = false;
+let currentBillMainCategory = '';
+
+function selectBillMainCategory(cat) {
+  currentBillMainCategory = cat === 'OTHER_EXPENSES' ? 'OTHER_EXPENSES' : 'SITE';
+  const hiddenInput = document.getElementById('bill-main-category-value');
+  if (hiddenInput) hiddenInput.value = currentBillMainCategory;
+
+  const siteBtn = document.getElementById('btn-bill-cat-site');
+  const otherBtn = document.getElementById('btn-bill-cat-other');
+  const hint = document.getElementById('bill-main-category-selected-hint');
+  const ticketPanel = document.getElementById('bill-ticket-lookup-panel');
+  const siteLabel = document.querySelector('label[for="bill-site-name"]');
+  const siteInput = document.getElementById('bill-site-name');
+
+  const isOther = currentBillMainCategory === 'OTHER_EXPENSES';
+
+  if (siteBtn) {
+    siteBtn.style.borderColor = !isOther ? '#38bdf8' : 'rgba(56, 189, 248, 0.25)';
+    siteBtn.style.background = !isOther ? 'rgba(56, 189, 248, 0.18)' : 'rgba(15, 23, 42, 0.7)';
+  }
+  if (otherBtn) {
+    otherBtn.style.borderColor = isOther ? '#fb923c' : 'rgba(251, 146, 60, 0.25)';
+    otherBtn.style.background = isOther ? 'rgba(251, 146, 60, 0.18)' : 'rgba(15, 23, 42, 0.7)';
+  }
+  if (hint) {
+    hint.classList.remove('hidden');
+    hint.innerText = isOther
+      ? '✅ Selected Category: Other Expenses — Ye bill Other Expenses category mein save hoga.'
+      : '✅ Selected Category: Site — Ye bill Site Expense category mein save hoga.';
+  }
+
+  // Toggle Site Ticket Lookup & Site-specific expense inputs
+  if (ticketPanel) {
+    if (isOther) ticketPanel.classList.add('hidden');
+    else ticketPanel.classList.remove('hidden');
+  }
+  if (siteLabel) {
+    siteLabel.innerHTML = isOther
+      ? 'Expense Title / Purpose <span style="color: #ef4444;">*</span>'
+      : 'Site Name <span style="color: #ef4444;">*</span>';
+  }
+  if (siteInput) {
+    siteInput.placeholder = isOther
+      ? 'e.g. Office Rent, Electricity, Stationery, General Expense'
+      : 'Enter Site Name (e.g. DHA Phase 8 Site)';
+  }
+
+  const siteOnlyIds = ['bill-exp-transportation', 'bill-exp-material', 'bill-exp-labour', 'bill-exp-accommodation'];
+  siteOnlyIds.forEach((id) => {
+    const inp = document.getElementById(id);
+    const wrap = inp ? inp.closest('.form-group') : null;
+    if (wrap) {
+      if (isOther) {
+        wrap.classList.add('hidden');
+        if (inp) inp.value = '';
+      } else {
+        wrap.classList.remove('hidden');
+      }
+    }
+  });
+  if (typeof updateBillReviewSummary === 'function') updateBillReviewSummary();
+}
+window.selectBillMainCategory = selectBillMainCategory;
 
 async function submitBillForm() {
   if (isSubmittingBill) return;
@@ -7379,6 +7442,19 @@ async function submitBillForm() {
   if (errorBanner) {
     errorBanner.classList.add('hidden');
     errorBanner.innerText = '';
+  }
+
+  const chosenCategory = (document.getElementById('bill-main-category-value')?.value || currentBillMainCategory || '').trim();
+  if (!chosenCategory) {
+    const msg = 'Pehle Bill Category select karein: "Site" ya "Other Expenses".';
+    showToast(msg, 'error');
+    if (errorBanner) {
+      errorBanner.innerText = '⚠️ ' + msg;
+      errorBanner.classList.remove('hidden');
+    }
+    const catPanel = document.getElementById('bill-main-category-panel');
+    if (catPanel) catPanel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
   }
 
   if (!selectedEmployee) {
@@ -7391,11 +7467,14 @@ async function submitBillForm() {
     return;
   }
 
+  const isOtherCategory = chosenCategory === 'OTHER_EXPENSES';
   let siteName = (document.getElementById('bill-site-name')?.value || '').trim();
   if (!siteName) {
-    siteName = 'General Site';
+    siteName = isOtherCategory ? 'Other Expenses' : 'General Site';
     const siteInput = document.getElementById('bill-site-name');
-    if (siteInput) siteInput.value = 'General Site';
+    if (siteInput) siteInput.value = siteName;
+  } else if (isOtherCategory && !siteName.toLowerCase().includes('other expense')) {
+    siteName = `Other Expenses - ${siteName}`;
   }
 
   const { trans, mat, lab, acc, oth, total } = getBillExpenses();
@@ -7422,21 +7501,26 @@ async function submitBillForm() {
   isSubmittingBill = true;
 
   try {
-    const isLinked = Boolean(currentSelectedBillTicket && currentBillTicketSelectionMode === 'LINKED');
+    const isLinked = !isOtherCategory && Boolean(currentSelectedBillTicket && currentBillTicketSelectionMode === 'LINKED');
     const finalSiteName = isLinked ? currentSelectedBillTicket.branchName : siteName;
+    const categoryTag = isOtherCategory ? '[OTHER_EXPENSES]' : '[SITE]';
+    const taggedDescription = description
+      ? `${categoryTag} ${description}`
+      : `${categoryTag} ${isOtherCategory ? 'Other Expense Bill' : 'Site Expense Bill'}`;
 
     const payload = {
       employeeId: selectedEmployee.id,
       employeeName: selectedEmployee.name,
+      billCategory: chosenCategory,
       siteName: finalSiteName,
       date,
       billDate: date,
-      transportationExpense: trans,
-      materialExpense: mat,
-      labourExpense: lab,
-      accommodationExpense: acc,
+      transportationExpense: isOtherCategory ? 0 : trans,
+      materialExpense: isOtherCategory ? 0 : mat,
+      labourExpense: isOtherCategory ? 0 : lab,
+      accommodationExpense: isOtherCategory ? 0 : acc,
       otherExpense: oth,
-      description,
+      description: taggedDescription,
       attachments: Array.isArray(currentBillAttachments) ? currentBillAttachments : [],
       ticketSelectionMode: isLinked ? 'LINKED' : 'UNLINKED',
       externalTicketId: isLinked ? currentSelectedBillTicket.ticketId : null,
