@@ -8623,6 +8623,211 @@ async function downloadSingleAdminBillPdf(billId) {
 }
 
 let currentAdminBillPartition = 'ALL'; // ALL | SITE | OTHER_EXPENSES
+let currentAdminCrossCheckResult = null;
+let currentAdminCrossCheckFilter = 'ALL'; // ALL | ADJUSTED | NOT_ADJUSTED
+
+function switchAdminCrossCheckMode(mode) {
+  const stmtBox = document.getElementById('admin-cc-stmt-box');
+  const shotBox = document.getElementById('admin-cc-shot-box');
+  const btnStmt = document.getElementById('btn-cc-mode-stmt');
+  const btnShot = document.getElementById('btn-cc-mode-shot');
+  const isShot = mode === 'SCREENSHOT';
+
+  if (stmtBox) stmtBox.classList.toggle('hidden', isShot);
+  if (shotBox) shotBox.classList.toggle('hidden', !isShot);
+  if (btnStmt) {
+    btnStmt.style.background = !isShot ? 'rgba(16,185,129,0.25)' : 'rgba(15,23,42,0.8)';
+    btnStmt.style.borderColor = !isShot ? '#10b981' : 'rgba(148,163,184,0.35)';
+    btnStmt.style.color = !isShot ? '#fff' : '#cbd5e1';
+  }
+  if (btnShot) {
+    btnShot.style.background = isShot ? 'rgba(16,185,129,0.25)' : 'rgba(15,23,42,0.8)';
+    btnShot.style.borderColor = isShot ? '#10b981' : 'rgba(148,163,184,0.35)';
+    btnShot.style.color = isShot ? '#fff' : '#cbd5e1';
+  }
+  const dateInp = document.getElementById('admin-cc-shot-date');
+  if (isShot && dateInp && !dateInp.value) {
+    dateInp.value = typeof getLocalDateString === 'function' ? getLocalDateString() : new Date().toISOString().slice(0, 10);
+  }
+}
+window.switchAdminCrossCheckMode = switchAdminCrossCheckMode;
+
+function handleAdminScreenshotPreview(event) {
+  const file = event?.target?.files?.[0];
+  const wrap = document.getElementById('admin-cc-shot-preview-wrap');
+  const img = document.getElementById('admin-cc-shot-preview-img');
+  if (!file || !wrap || !img) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    img.src = e.target.result;
+    wrap.classList.remove('hidden');
+  };
+  reader.readAsDataURL(file);
+}
+window.handleAdminScreenshotPreview = handleAdminScreenshotPreview;
+
+function setAdminCrossCheckBillFilter(filter) {
+  currentAdminCrossCheckFilter = filter || 'ALL';
+  renderAdminBillsTable();
+}
+window.setAdminCrossCheckBillFilter = setAdminCrossCheckBillFilter;
+
+function clearAdminCrossCheck() {
+  currentAdminCrossCheckResult = null;
+  currentAdminCrossCheckFilter = 'ALL';
+  const wrap = document.getElementById('admin-cc-results-wrap');
+  const msg = document.getElementById('admin-cc-status-msg');
+  if (wrap) wrap.classList.add('hidden');
+  if (msg) msg.classList.add('hidden');
+  renderAdminBillsTable();
+}
+window.clearAdminCrossCheck = clearAdminCrossCheck;
+
+function renderAdminCrossCheckResults(res) {
+  const wrap = document.getElementById('admin-cc-results-wrap');
+  const cardsEl = document.getElementById('admin-cc-summary-cards');
+  const tablesEl = document.getElementById('admin-cc-tables-container');
+  if (!wrap || !cardsEl || !tablesEl || !res) return;
+
+  const s = res.summary || {};
+  cardsEl.innerHTML = `
+    <span style="padding:4px 9px; border-radius:7px; font-size:0.76rem; font-weight:800; background:rgba(16,185,129,0.2); border:1px solid #22c55e; color:#86efac;">
+      ✅ Debits Adjusted: ${s.adjustedDebitCount || 0} (Rs. ${(s.adjustedDebitAmount || 0).toLocaleString()})
+    </span>
+    <span style="padding:4px 9px; border-radius:7px; font-size:0.76rem; font-weight:800; background:rgba(239,68,68,0.2); border:1px solid #ef4444; color:#fca5a5;">
+      ❌ Debits Not Adjusted: ${s.unadjustedDebitCount || 0} (Rs. ${(s.unadjustedDebitAmount || 0).toLocaleString()})
+    </span>
+    <span style="padding:4px 9px; border-radius:7px; font-size:0.76rem; font-weight:800; background:rgba(16,185,129,0.2); border:1px solid #22c55e; color:#6ee7b7;">
+      ✅ Payment Received Adjusted: ${s.adjustedCreditCount || 0} (Rs. ${(s.adjustedCreditAmount || 0).toLocaleString()})
+    </span>
+    <span style="padding:4px 9px; border-radius:7px; font-size:0.76rem; font-weight:800; background:rgba(239,68,68,0.2); border:1px solid #ef4444; color:#fca5a5;">
+      ❌ Credits Not Adjusted: ${s.unadjustedCreditCount || 0} (Rs. ${(s.unadjustedCreditAmount || 0).toLocaleString()})
+    </span>
+  `;
+
+  let html = '';
+  if (Array.isArray(res.debitResults) && res.debitResults.length > 0) {
+    html += `
+      <div>
+        <div style="font-size:0.78rem; font-weight:800; color:#38bdf8; margin-bottom:4px;">Statement Debits vs Attendance Bills (${res.debitResults.length})</div>
+        <table class="data-table" style="width:100%; font-size:0.76rem;">
+          <thead><tr><th>Date</th><th>Description</th><th>Debit (PKR)</th><th>Status</th><th>Matched Bills / Reason</th></tr></thead>
+          <tbody>
+            ${res.debitResults.map((d) => {
+              const ok = d.status === 'ADJUSTED';
+              return `<tr style="background:${ok ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.08)'};">
+                <td style="white-space:nowrap;">${escapeHtml(d.date)}</td>
+                <td>${escapeHtml((d.description || '').slice(0, 70))}</td>
+                <td style="font-weight:800; color:${ok ? '#4ade80' : '#f87171'};">Rs. ${Number(d.amount || 0).toLocaleString()}</td>
+                <td><span style="padding:2px 7px; border-radius:999px; font-weight:800; background:${ok ? 'rgba(16,185,129,0.25)' : 'rgba(239,68,68,0.25)'}; color:${ok ? '#4ade80' : '#fca5a5'};">${ok ? '✅ ADJUSTED' : '❌ NOT ADJUSTED'}</span></td>
+                <td>${escapeHtml(d.reason || '')}</td>
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>`;
+  }
+
+  if (Array.isArray(res.creditResults) && res.creditResults.length > 0) {
+    html += `
+      <div>
+        <div style="font-size:0.78rem; font-weight:800; color:#34d399; margin-bottom:4px;">Statement Credits vs Complaint App Payment Received (${res.creditResults.length})</div>
+        <table class="data-table" style="width:100%; font-size:0.76rem;">
+          <thead><tr><th>Date</th><th>Description</th><th>Credit (PKR)</th><th>Status</th><th>Matched Complaint Payment / Reason</th></tr></thead>
+          <tbody>
+            ${res.creditResults.map((c) => {
+              const ok = c.status === 'ADJUSTED';
+              return `<tr style="background:${ok ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.08)'};">
+                <td style="white-space:nowrap;">${escapeHtml(c.date)}</td>
+                <td>${escapeHtml((c.description || '').slice(0, 70))}</td>
+                <td style="font-weight:800; color:${ok ? '#4ade80' : '#f87171'};">Rs. ${Number(c.amount || 0).toLocaleString()}</td>
+                <td><span style="padding:2px 7px; border-radius:999px; font-weight:800; background:${ok ? 'rgba(16,185,129,0.25)' : 'rgba(239,68,68,0.25)'}; color:${ok ? '#4ade80' : '#fca5a5'};">${ok ? '✅ ADJUSTED' : '❌ NOT ADJUSTED'}</span></td>
+                <td>${escapeHtml(c.reason || '')}</td>
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>`;
+  }
+
+  tablesEl.innerHTML = html || '<div style="font-size:0.8rem; color:#94a3b8;">No transactions found.</div>';
+  wrap.classList.remove('hidden');
+}
+
+async function runAdminStatementCrossCheck(mode) {
+  const msgEl = document.getElementById('admin-cc-status-msg');
+  const tol = Number(document.getElementById('admin-cc-tolerance')?.value || 2);
+  const showMsg = (type, text) => {
+    if (!msgEl) return;
+    msgEl.classList.remove('hidden');
+    msgEl.style.background = type === 'error' ? 'rgba(239,68,68,0.18)' : 'rgba(16,185,129,0.18)';
+    msgEl.style.border = `1px solid ${type === 'error' ? '#ef4444' : '#10b981'}`;
+    msgEl.style.color = type === 'error' ? '#fca5a5' : '#6ee7b7';
+    msgEl.innerText = text;
+  };
+
+  try {
+    let payload = { mode, dateToleranceDays: tol };
+
+    if (mode === 'SCREENSHOT') {
+      const date = document.getElementById('admin-cc-shot-date')?.value || '';
+      const txType = document.getElementById('admin-cc-shot-type')?.value || 'DEBIT';
+      const amount = Number(document.getElementById('admin-cc-shot-amount')?.value || 0);
+      const description = (document.getElementById('admin-cc-shot-desc')?.value || '').trim();
+      if (!date || amount <= 0) {
+        showMsg('error', '⚠️ Payment Date aur Amount (PKR) enter karein.');
+        return;
+      }
+      payload.entries = [{ date, txType, amount, description: description || 'Payment Screenshot' }];
+    } else {
+      const fileInp = document.getElementById('admin-cc-stmt-file');
+      const file = fileInp?.files?.[0];
+      if (!file) {
+        showMsg('error', '⚠️ Pehle Bank Statement (PDF ya CSV) select karein.');
+        return;
+      }
+      if (file.size > 4.2 * 1024 * 1024) {
+        showMsg('error', '⚠️ File 4.2 MB se bari hai. Choti statement ya CSV upload karein.');
+        return;
+      }
+      showMsg('ok', `⏳ Reading "${file.name}" & cross-checking Attendance Bills + Complaint App Payments...`);
+      const fileBase64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('Failed to read file'));
+        reader.readAsDataURL(file);
+      });
+      payload.fileName = file.name;
+      payload.fileBase64 = fileBase64;
+    }
+
+    showMsg('ok', '⏳ Cross-checking bills & Complaint App Payment Received...');
+    const res = await fetchJson('/api/admin/statement-crosscheck', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Admin-Passcode': getAdminPasscode(),
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (!res || !res.success) {
+      throw new Error(res?.error || 'Cross-check failed');
+    }
+
+    currentAdminCrossCheckResult = res;
+    currentAdminCrossCheckFilter = 'ALL';
+    renderAdminCrossCheckResults(res);
+    showMsg(
+      'ok',
+      `✅ Cross-check complete (${res.period}): ${res.summary.adjustedBillsCount} bill(s) ADJUSTED (Green), ${res.summary.unadjustedBillsInPeriodCount} bill(s) NOT ADJUSTED (Red), ${res.summary.adjustedCreditCount}/${res.summary.creditCount} Complaint Payment Received ADJUSTED.`
+    );
+    renderAdminBillsTable();
+  } catch (err) {
+    showMsg('error', '⚠️ ' + (err.message || 'Cross-check error'));
+  }
+}
+window.runAdminStatementCrossCheck = runAdminStatementCrossCheck;
 
 function getBillMainCategory(bill) {
   if (!bill) return 'SITE';
@@ -8755,6 +8960,17 @@ function renderAdminBillsTable() {
     filtered = sitePartitionBills;
   } else if (currentAdminBillPartition === 'OTHER_EXPENSES') {
     filtered = otherPartitionBills;
+  }
+
+  // Apply Statement Cross-Check filter (ALL | ADJUSTED | NOT_ADJUSTED)
+  if (currentAdminCrossCheckResult && currentAdminCrossCheckFilter !== 'ALL') {
+    const adjMap = currentAdminCrossCheckResult.adjustedBillMap || {};
+    const unadjSet = new Set(currentAdminCrossCheckResult.unadjustedBillIds || []);
+    if (currentAdminCrossCheckFilter === 'ADJUSTED') {
+      filtered = filtered.filter(b => Boolean(adjMap[String(b.id)]));
+    } else if (currentAdminCrossCheckFilter === 'NOT_ADJUSTED') {
+      filtered = filtered.filter(b => !adjMap[String(b.id)] && unadjSet.has(String(b.id)));
+    }
   }
 
   // 2. Compute dynamic stats on filtered set (Total, Pending, Verified, Approved, Rejected, Duplicates)
@@ -8964,10 +9180,27 @@ function renderAdminBillsTable() {
         ? `<div style="margin-top:3px;"><span style="font-size:0.68rem; font-weight:800; padding:1px 6px; border-radius:999px; background:rgba(251,146,60,0.2); border:1px solid rgba(251,146,60,0.5); color:#fdba74;">🧾 Other Expenses</span></div>`
         : `<div style="margin-top:3px;"><span style="font-size:0.68rem; font-weight:800; padding:1px 6px; border-radius:999px; background:rgba(56,189,248,0.18); border:1px solid rgba(56,189,248,0.45); color:#7dd3fc;">🏗️ Site</span></div>`;
 
+      // Green = ADJUSTED / Red = NOT ADJUSTED highlight from Statement/Screenshot Cross-Check
+      let crossCheckBadgeHtml = '';
+      if (currentAdminCrossCheckResult) {
+        const adjInfo = (currentAdminCrossCheckResult.adjustedBillMap || {})[String(bill.id)];
+        const unadjSet = new Set(currentAdminCrossCheckResult.unadjustedBillIds || []);
+        if (adjInfo) {
+          tr.style.backgroundColor = 'rgba(16, 185, 129, 0.13)';
+          tr.style.borderLeft = '4px solid #22c55e';
+          crossCheckBadgeHtml = `<div style="margin-top:3px;"><span style="font-size:0.7rem; font-weight:800; padding:2px 6px; border-radius:4px; background:rgba(16,185,129,0.25); border:1px solid #22c55e; color:#4ade80;" title="${escapeHtml(adjInfo.txDescription || '')}">✅ ADJUSTED (${escapeHtml(adjInfo.txDate)} • Rs. ${Number(adjInfo.txAmount || 0).toLocaleString()})</span></div>`;
+        } else if (unadjSet.has(String(bill.id))) {
+          tr.style.backgroundColor = 'rgba(239, 68, 68, 0.10)';
+          tr.style.borderLeft = '4px solid #ef4444';
+          crossCheckBadgeHtml = `<div style="margin-top:3px;"><span style="font-size:0.7rem; font-weight:800; padding:2px 6px; border-radius:4px; background:rgba(239,68,68,0.25); border:1px solid #ef4444; color:#fca5a5;">❌ NOT ADJUSTED</span></div>`;
+        }
+      }
+
       tr.innerHTML = `
         <td>
           <strong style="color:#38bdf8;">${bill.billNumber}</strong>
           ${catPartitionBadgeHtml}
+          ${crossCheckBadgeHtml}
           ${syncBadgeHtml}
           ${dupBadgeHtml}
         </td>

@@ -3,6 +3,7 @@ const db = require('../db');
 const integration = require('../integration-client');
 const billManagementIntegration = require('../bill-management-integration');
 const hrIntegration = require('../hr-integration');
+const { runStatementCrossCheck } = require('../statement-crosscheck');
 
 // Parse request body
 // Parse request body
@@ -1296,6 +1297,28 @@ module.exports = async (req, res) => {
         return res.json({ success: true, bills });
       } catch (err) {
         return res.status(500).json({ error: err.message });
+      }
+    }
+
+    if (path === 'admin/statement-crosscheck' && method === 'POST') {
+      const settings = await db.getSettings();
+      if (!isPasscodeValid(adminPasscode, settings)) {
+        return res.status(401).json({ error: 'Unauthorized: Admin Passcode Required' });
+      }
+      try {
+        const body = await parseBody(req);
+        const allBills = await db.getBills({ lightweight: true });
+        const result = await runStatementCrossCheck({
+          mode: body.mode || 'STATEMENT',
+          fileName: body.fileName || '',
+          fileBase64: body.fileBase64 || '',
+          entries: body.entries || [],
+          dateToleranceDays: body.dateToleranceDays ?? 2,
+          allBills,
+        });
+        return res.json({ success: true, ...result });
+      } catch (err) {
+        return res.status(400).json({ success: false, error: err.message || 'Statement cross-check failed' });
       }
     }
 
