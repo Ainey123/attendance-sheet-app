@@ -11,6 +11,7 @@ const db = require('./db');
 const integration = require('./integration-client');
 const billManagementIntegration = require('./bill-management-integration');
 const hrIntegration = require('./hr-integration');
+const { runStatementCrossCheck } = require('./statement-crosscheck');
 
 // Initialize Supabase client only if credentials exist
 let supabase = null;
@@ -1348,6 +1349,26 @@ app.get('/api/bills', async (req, res) => {
     res.json({ success: true, bills });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/admin/statement-crosscheck (Admin Bank Statement & Payment Screenshot Cross-Check)
+app.post('/api/admin/statement-crosscheck', checkAdminAuth, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const allBills = await db.getBills({ lightweight: true });
+    const result = await runStatementCrossCheck({
+      mode: body.mode || 'STATEMENT',
+      fileName: body.fileName || '',
+      fileBase64: body.fileBase64 || '',
+      csvText: body.csvText || '',
+      entries: body.entries || [],
+      dateToleranceDays: body.dateToleranceDays ?? 2,
+      allBills,
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message || 'Statement cross-check failed' });
   }
 });
 

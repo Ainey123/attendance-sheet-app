@@ -8624,7 +8624,10 @@ async function downloadSingleAdminBillPdf(billId) {
 
 let currentAdminBillPartition = 'ALL'; // ALL | SITE | OTHER_EXPENSES
 let currentAdminCrossCheckResult = null;
-let currentAdminCrossCheckFilter = 'ALL'; // ALL | ADJUSTED | NOT_ADJUSTED
+let currentAdminCrossCheckFilter = 'ALL'; // ALL | ADJUSTED | NOT_ADJUSTED (for Bills Table)
+let currentAdminCrossCheckTab = 'DEBITS'; // DEBITS | CREDITS
+let currentAdminCrossCheckStatusFilter = 'ALL'; // ALL | ADJUSTED | NOT_ADJUSTED (inside active tab)
+let currentAdminCrossCheckSearch = '';
 
 function switchAdminCrossCheckMode(mode) {
   const stmtBox = document.getElementById('admin-cc-stmt-box');
@@ -8672,9 +8675,38 @@ function setAdminCrossCheckBillFilter(filter) {
 }
 window.setAdminCrossCheckBillFilter = setAdminCrossCheckBillFilter;
 
+function switchAdminCrossCheckTab(tab) {
+  currentAdminCrossCheckTab = tab === 'CREDITS' ? 'CREDITS' : 'DEBITS';
+  currentAdminCrossCheckStatusFilter = 'ALL';
+  currentAdminCrossCheckSearch = '';
+  if (currentAdminCrossCheckResult) {
+    renderAdminCrossCheckResults(currentAdminCrossCheckResult);
+  }
+}
+window.switchAdminCrossCheckTab = switchAdminCrossCheckTab;
+
+function setAdminCrossCheckStatusFilter(status) {
+  currentAdminCrossCheckStatusFilter = status || 'ALL';
+  if (currentAdminCrossCheckResult) {
+    renderAdminCrossCheckResults(currentAdminCrossCheckResult);
+  }
+}
+window.setAdminCrossCheckStatusFilter = setAdminCrossCheckStatusFilter;
+
+function setAdminCrossCheckSearch(val) {
+  currentAdminCrossCheckSearch = String(val || '');
+  if (currentAdminCrossCheckResult) {
+    renderAdminCrossCheckResults(currentAdminCrossCheckResult, { preserveSearchFocus: true });
+  }
+}
+window.setAdminCrossCheckSearch = setAdminCrossCheckSearch;
+
 function clearAdminCrossCheck() {
   currentAdminCrossCheckResult = null;
   currentAdminCrossCheckFilter = 'ALL';
+  currentAdminCrossCheckTab = 'DEBITS';
+  currentAdminCrossCheckStatusFilter = 'ALL';
+  currentAdminCrossCheckSearch = '';
   const wrap = document.getElementById('admin-cc-results-wrap');
   const msg = document.getElementById('admin-cc-status-msg');
   if (wrap) wrap.classList.add('hidden');
@@ -8683,75 +8715,792 @@ function clearAdminCrossCheck() {
 }
 window.clearAdminCrossCheck = clearAdminCrossCheck;
 
-function renderAdminCrossCheckResults(res) {
+function fmtCcPkr(n) {
+  return 'Rs. ' + Math.round((Number(n) || 0) * 100 / 100).toLocaleString();
+}
+
+function getCcReportSlug(res) {
+  const period = String(res?.period || new Date().toISOString().slice(0, 10))
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return period || new Date().toISOString().slice(0, 10);
+}
+
+function renderAdminCrossCheckResults(res, opts = {}) {
   const wrap = document.getElementById('admin-cc-results-wrap');
-  const cardsEl = document.getElementById('admin-cc-summary-cards');
-  const tablesEl = document.getElementById('admin-cc-tables-container');
-  if (!wrap || !cardsEl || !tablesEl || !res) return;
+  const periodEl = document.getElementById('admin-cc-period-badge');
+  const paneEl = document.getElementById('admin-cc-active-pane');
+  const debBtn = document.getElementById('btn-cc-tab-debits');
+  const credBtn = document.getElementById('btn-cc-tab-credits');
+  const debMeta = document.getElementById('cc-tab-debits-meta');
+  const credMeta = document.getElementById('cc-tab-credits-meta');
+  if (!wrap || !paneEl || !res) return;
 
   const s = res.summary || {};
-  cardsEl.innerHTML = `
-    <span style="padding:4px 9px; border-radius:7px; font-size:0.76rem; font-weight:800; background:rgba(16,185,129,0.2); border:1px solid #22c55e; color:#86efac;">
-      ✅ Debits Adjusted: ${s.adjustedDebitCount || 0} (Rs. ${(s.adjustedDebitAmount || 0).toLocaleString()})
-    </span>
-    <span style="padding:4px 9px; border-radius:7px; font-size:0.76rem; font-weight:800; background:rgba(239,68,68,0.2); border:1px solid #ef4444; color:#fca5a5;">
-      ❌ Debits Not Adjusted: ${s.unadjustedDebitCount || 0} (Rs. ${(s.unadjustedDebitAmount || 0).toLocaleString()})
-    </span>
-    <span style="padding:4px 9px; border-radius:7px; font-size:0.76rem; font-weight:800; background:rgba(16,185,129,0.2); border:1px solid #22c55e; color:#6ee7b7;">
-      ✅ Payment Received Adjusted: ${s.adjustedCreditCount || 0} (Rs. ${(s.adjustedCreditAmount || 0).toLocaleString()})
-    </span>
-    <span style="padding:4px 9px; border-radius:7px; font-size:0.76rem; font-weight:800; background:rgba(239,68,68,0.2); border:1px solid #ef4444; color:#fca5a5;">
-      ❌ Credits Not Adjusted: ${s.unadjustedCreditCount || 0} (Rs. ${(s.unadjustedCreditAmount || 0).toLocaleString()})
-    </span>
-  `;
+  if (periodEl) {
+    periodEl.innerHTML = `📅 Statement Period: <strong>${escapeHtml(res.period || '—')}</strong> • File: <strong>${escapeHtml(res.fileName || 'Statement')}</strong> • Tolerance: <strong>±${Number(res.dateToleranceDays || 0)}d</strong> • Total Txns: <strong>${Number(res.totalTransactions || 0)}</strong>`;
+  }
+
+  if (debMeta) {
+    debMeta.innerHTML = `Total: <strong>${s.debitCount || 0} txns (${fmtCcPkr(s.totalDebitAmount)})</strong> • Settled in Bill Mgmt: <strong style="color:#4ade80;">${s.adjustedDebitCount || 0} (${fmtCcPkr(s.adjustedDebitAmount)} • ${s.debitSettlementPercent || 0}%)</strong> • Unsettled: <strong style="color:#fca5a5;">${s.unadjustedDebitCount || 0} (${fmtCcPkr(s.unadjustedDebitAmount)})</strong>`;
+  }
+  if (credMeta) {
+    credMeta.innerHTML = `Total: <strong>${s.creditCount || 0} txns (${fmtCcPkr(s.totalCreditAmount)})</strong> • Settled in Complaint App: <strong style="color:#4ade80;">${s.adjustedCreditCount || 0} (${fmtCcPkr(s.adjustedCreditAmount)} • ${s.creditSettlementPercent || 0}%)</strong> • Unsettled: <strong style="color:#fca5a5;">${s.unadjustedCreditCount || 0} (${fmtCcPkr(s.unadjustedCreditAmount)})</strong>`;
+  }
+
+  const isDebits = currentAdminCrossCheckTab === 'DEBITS';
+  if (debBtn) {
+    debBtn.style.background = isDebits ? 'rgba(56,189,248,0.22)' : 'rgba(15,23,42,0.8)';
+    debBtn.style.border = isDebits ? '2px solid #38bdf8' : '1px solid rgba(56,189,248,0.35)';
+    debBtn.style.color = isDebits ? '#fff' : '#cbd5e1';
+  }
+  if (credBtn) {
+    credBtn.style.background = !isDebits ? 'rgba(16,185,129,0.22)' : 'rgba(15,23,42,0.8)';
+    credBtn.style.border = !isDebits ? '2px solid #10b981' : '1px solid rgba(16,185,129,0.35)';
+    credBtn.style.color = !isDebits ? '#fff' : '#cbd5e1';
+  }
+
+  const q = currentAdminCrossCheckSearch.trim().toLowerCase();
+  const statusFilter = currentAdminCrossCheckStatusFilter;
 
   let html = '';
-  if (Array.isArray(res.debitResults) && res.debitResults.length > 0) {
+
+  if (isDebits) {
+    const allDebits = Array.isArray(res.debitResults) ? res.debitResults : [];
+    const settledBills = Array.isArray(res.settledBillsBreakdown) ? res.settledBillsBreakdown : [];
+    const unsettledBills = Array.isArray(res.unadjustedBills) ? res.unadjustedBills : [];
+
+    const filteredDebits = allDebits.filter((d) => {
+      if (statusFilter === 'ADJUSTED' && d.status !== 'ADJUSTED') return false;
+      if (statusFilter === 'NOT_ADJUSTED' && d.status !== 'NOT_ADJUSTED') return false;
+      if (q) {
+        const hay = `${d.date} ${d.description} ${d.amount} ${d.settledAgainstSummary || ''} ${d.reason || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
     html += `
+      <!-- DEBITS SUMMARY KPIs -->
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:0.55rem;">
+        <div style="padding:0.65rem 0.8rem; border-radius:9px; background:rgba(30,41,59,0.9); border:1px solid rgba(56,189,248,0.35);">
+          <div style="font-size:0.7rem; color:#94a3b8; font-weight:700; text-transform:uppercase;">Total Statement Debits (Paid Out)</div>
+          <div style="font-size:1.08rem; font-weight:900; color:#38bdf8; margin-top:2px;">${fmtCcPkr(s.totalDebitAmount)}</div>
+          <div style="font-size:0.72rem; color:#cbd5e1;">${s.debitCount || 0} transaction(s)</div>
+        </div>
+        <div style="padding:0.65rem 0.8rem; border-radius:9px; background:rgba(16,185,129,0.14); border:1px solid rgba(34,197,94,0.45);">
+          <div style="font-size:0.7rem; color:#86efac; font-weight:700; text-transform:uppercase;">✅ Settled in Bill Management</div>
+          <div style="font-size:1.08rem; font-weight:900; color:#4ade80; margin-top:2px;">${fmtCcPkr(s.adjustedDebitAmount)}</div>
+          <div style="font-size:0.72rem; color:#bbf7d0;">${s.adjustedDebitCount || 0} txns (${s.debitSettlementPercent || 0}%) • ${s.adjustedBillsCount || 0} Bill(s)</div>
+        </div>
+        <div style="padding:0.65rem 0.8rem; border-radius:9px; background:rgba(239,68,68,0.14); border:1px solid rgba(239,68,68,0.45);">
+          <div style="font-size:0.7rem; color:#fca5a5; font-weight:700; text-transform:uppercase;">❌ Not Settled (Debits)</div>
+          <div style="font-size:1.08rem; font-weight:900; color:#f87171; margin-top:2px;">${fmtCcPkr(s.unadjustedDebitAmount)}</div>
+          <div style="font-size:0.72rem; color:#fecaca;">${s.unadjustedDebitCount || 0} debit transaction(s)</div>
+        </div>
+        <div style="padding:0.65rem 0.8rem; border-radius:9px; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.45);">
+          <div style="font-size:0.7rem; color:#fde68a; font-weight:700; text-transform:uppercase;">🧾 Unsettled Bills in Period</div>
+          <div style="font-size:1.08rem; font-weight:900; color:#fbbf24; margin-top:2px;">${fmtCcPkr(s.unadjustedBillsInPeriodAmount)}</div>
+          <div style="font-size:0.72rem; color:#fef3c7;">${s.unadjustedBillsInPeriodCount || 0} Bill Management entr${(s.unadjustedBillsInPeriodCount || 0) === 1 ? 'y' : 'ies'}</div>
+        </div>
+      </div>
+
+      <!-- DEBITS FILTER + SEPARATE DOWNLOAD BAR -->
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.55rem; padding:0.55rem 0.75rem; border-radius:9px; background:rgba(15,23,42,0.75); border:1px solid rgba(56,189,248,0.28);">
+        <div style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
+          <button type="button" onclick="setAdminCrossCheckStatusFilter('ALL')" style="padding:0.32rem 0.65rem; border-radius:6px; font-size:0.74rem; font-weight:700; cursor:pointer; background:${statusFilter === 'ALL' ? 'rgba(56,189,248,0.3)' : 'rgba(15,23,42,0.9)'}; border:1px solid #38bdf8; color:#fff;">All Debits (${allDebits.length})</button>
+          <button type="button" onclick="setAdminCrossCheckStatusFilter('ADJUSTED')" style="padding:0.32rem 0.65rem; border-radius:6px; font-size:0.74rem; font-weight:700; cursor:pointer; background:${statusFilter === 'ADJUSTED' ? 'rgba(16,185,129,0.35)' : 'rgba(15,23,42,0.9)'}; border:1px solid #22c55e; color:#86efac;">✅ Settled (${s.adjustedDebitCount || 0})</button>
+          <button type="button" onclick="setAdminCrossCheckStatusFilter('NOT_ADJUSTED')" style="padding:0.32rem 0.65rem; border-radius:6px; font-size:0.74rem; font-weight:700; cursor:pointer; background:${statusFilter === 'NOT_ADJUSTED' ? 'rgba(239,68,68,0.35)' : 'rgba(15,23,42,0.9)'}; border:1px solid #ef4444; color:#fca5a5;">❌ Not Settled (${s.unadjustedDebitCount || 0})</button>
+          <input id="admin-cc-search-input" type="text" value="${escapeHtml(currentAdminCrossCheckSearch)}" oninput="setAdminCrossCheckSearch(this.value)" placeholder="Search employee, bill #, site, narration..." style="padding:0.32rem 0.65rem; border-radius:6px; border:1px solid rgba(255,255,255,0.18); background:rgba(0,0,0,0.35); color:#fff; font-size:0.76rem; min-width:210px;">
+        </div>
+        <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+          <button type="button" onclick="downloadAdminCrossCheckExcel('DEBITS')" style="padding:0.42rem 0.85rem; border-radius:7px; border:none; background:#10b981; color:#0f172a; font-weight:800; font-size:0.77rem; cursor:pointer;">📊 Download Debits Excel (.xlsx)</button>
+          <button type="button" onclick="downloadAdminCrossCheckPdf('DEBITS')" style="padding:0.42rem 0.85rem; border-radius:7px; border:1px solid #38bdf8; background:rgba(56,189,248,0.2); color:#e0f2fe; font-weight:800; font-size:0.77rem; cursor:pointer;">📄 Download Debits PDF</button>
+        </div>
+      </div>
+
+      <!-- TABLE 1: STATEMENT DEBITS VS BILL MANAGEMENT -->
       <div>
-        <div style="font-size:0.78rem; font-weight:800; color:#38bdf8; margin-bottom:4px;">Statement Debits vs Attendance Bills (${res.debitResults.length})</div>
-        <table class="data-table" style="width:100%; font-size:0.76rem;">
-          <thead><tr><th>Date</th><th>Description</th><th>Debit (PKR)</th><th>Status</th><th>Matched Bills / Reason</th></tr></thead>
-          <tbody>
-            ${res.debitResults.map((d) => {
-              const ok = d.status === 'ADJUSTED';
-              return `<tr style="background:${ok ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.08)'};">
-                <td style="white-space:nowrap;">${escapeHtml(d.date)}</td>
-                <td>${escapeHtml((d.description || '').slice(0, 70))}</td>
-                <td style="font-weight:800; color:${ok ? '#4ade80' : '#f87171'};">Rs. ${Number(d.amount || 0).toLocaleString()}</td>
-                <td><span style="padding:2px 7px; border-radius:999px; font-weight:800; background:${ok ? 'rgba(16,185,129,0.25)' : 'rgba(239,68,68,0.25)'}; color:${ok ? '#4ade80' : '#fca5a5'};">${ok ? '✅ ADJUSTED' : '❌ NOT ADJUSTED'}</span></td>
-                <td>${escapeHtml(d.reason || '')}</td>
-              </tr>`;
-            }).join('')}
-          </tbody>
-        </table>
-      </div>`;
+        <div style="font-size:0.8rem; font-weight:800; color:#38bdf8; margin-bottom:5px;">1. Statement Debits (Paid Out) vs Bill Management (${filteredDebits.length} of ${allDebits.length})</div>
+        <div style="max-height:340px; overflow:auto; border:1px solid rgba(255,255,255,0.08); border-radius:8px;">
+          <table class="data-table" style="width:100%; font-size:0.75rem;">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Date</th>
+                <th>Bank Description / Narration</th>
+                <th style="text-align:right;">Debit (PKR)</th>
+                <th>Status</th>
+                <th>Settled Against (Bill Management — Kis Kis K Against Howa)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${filteredDebits.length === 0
+                ? '<tr><td colspan="6" style="text-align:center; padding:1rem; color:#94a3b8;">No debit transactions match this filter.</td></tr>'
+                : filteredDebits.map((d) => {
+                    const ok = d.status === 'ADJUSTED';
+                    const billsHtml = ok && Array.isArray(d.matchedBills) && d.matchedBills.length > 0
+                      ? `<div style="display:grid; gap:4px;">${d.matchedBills.map((m) => `
+                          <div style="padding:4px 7px; border-radius:6px; background:rgba(16,185,129,0.16); border:1px solid rgba(34,197,94,0.35);">
+                            <strong style="color:#6ee7b7;">${escapeHtml(m.billNumber)}</strong> •
+                            <strong style="color:#fff;">${escapeHtml(m.employeeName)}</strong> •
+                            <span style="color:#bae6fd;">${escapeHtml(m.siteName)}</span>
+                            ${m.ticketSerialNo ? ` • <span style="color:#fde68a;">TKT #${escapeHtml(m.ticketSerialNo)}</span>` : ''}
+                            <span style="color:#cbd5e1;"> (${m.billCategory === 'OTHER_EXPENSES' ? 'Other Expenses' : 'Site'})</span>
+                            — <strong style="color:#4ade80;">${fmtCcPkr(m.matchedAmount)}</strong>
+                            <div style="font-size:0.69rem; color:#94a3b8;">Bill Date: ${escapeHtml(m.date)} • Status: ${escapeHtml(m.status)}${m.description ? ` • ${escapeHtml(m.description.slice(0, 70))}` : ''}</div>
+                          </div>
+                        `).join('')}</div>`
+                      : `<span style="color:#fca5a5;">${escapeHtml(d.reason || 'Not settled in Bill Management')}</span>`;
+                    return `<tr style="background:${ok ? 'rgba(16,185,129,0.08)' : 'rgba(239,68,68,0.07)'};">
+                      <td>${d.index}</td>
+                      <td style="white-space:nowrap;">${escapeHtml(d.date)}</td>
+                      <td style="max-width:260px;">${escapeHtml(d.description || '')}</td>
+                      <td style="text-align:right; font-weight:800; white-space:nowrap; color:${ok ? '#4ade80' : '#f87171'};">${fmtCcPkr(d.amount)}</td>
+                      <td style="white-space:nowrap;"><span style="padding:2px 7px; border-radius:999px; font-weight:800; background:${ok ? 'rgba(16,185,129,0.25)' : 'rgba(239,68,68,0.25)'}; color:${ok ? '#4ade80' : '#fca5a5'};">${ok ? '✅ SETTLED' : '❌ NOT SETTLED'}</span></td>
+                      <td>${billsHtml}</td>
+                    </tr>`;
+                  }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- TABLE 2: SETTLED BILLS BREAKDOWN (KIS KIS K AGAINST HOWA) -->
+      ${settledBills.length > 0 ? `
+        <div>
+          <div style="font-size:0.8rem; font-weight:800; color:#4ade80; margin-bottom:5px;">2. Bill Management Settlement Breakdown — Kis Kis K Against Settle Howa (${settledBills.length} Bill(s) • ${fmtCcPkr(s.adjustedBillsTotalAmount)})</div>
+          <div style="max-height:260px; overflow:auto; border:1px solid rgba(34,197,94,0.28); border-radius:8px;">
+            <table class="data-table" style="width:100%; font-size:0.74rem;">
+              <thead>
+                <tr>
+                  <th>Bill #</th>
+                  <th>Bill Date</th>
+                  <th>Employee</th>
+                  <th>Site / Branch</th>
+                  <th>Category</th>
+                  <th>Ticket #</th>
+                  <th style="text-align:right;">Settled Amt</th>
+                  <th>Bank Debit Date &amp; Narration</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${settledBills.map((b) => `
+                  <tr style="background:rgba(16,185,129,0.07);">
+                    <td><strong style="color:#6ee7b7;">${escapeHtml(b.billNumber)}</strong></td>
+                    <td style="white-space:nowrap;">${escapeHtml(b.date)}</td>
+                    <td><strong>${escapeHtml(b.employeeName)}</strong></td>
+                    <td>${escapeHtml(b.siteName)}</td>
+                    <td>${b.billCategory === 'OTHER_EXPENSES' ? 'Other Expenses' : 'Site'}</td>
+                    <td>${b.ticketSerialNo ? `TKT #${escapeHtml(b.ticketSerialNo)}` : '—'}</td>
+                    <td style="text-align:right; font-weight:800; color:#4ade80; white-space:nowrap;">${fmtCcPkr(b.matchedAmount)}</td>
+                    <td style="font-size:0.71rem; color:#cbd5e1;"><strong>${escapeHtml(b.txDate)}</strong> (${fmtCcPkr(b.txAmount)}) — ${escapeHtml((b.txDescription || '').slice(0, 65))}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : ''}
+
+      ${unsettledBills.length > 0 ? `
+        <details style="border:1px solid rgba(245,158,11,0.35); border-radius:8px; padding:0.55rem 0.75rem; background:rgba(245,158,11,0.07);">
+          <summary style="cursor:pointer; font-size:0.78rem; font-weight:800; color:#fde68a;">⚠️ Unsettled Bills in Statement Period (${unsettledBills.length} bills • ${fmtCcPkr(s.unadjustedBillsInPeriodAmount)}) — Click to view</summary>
+          <div style="max-height:220px; overflow:auto; margin-top:0.5rem;">
+            <table class="data-table" style="width:100%; font-size:0.73rem;">
+              <thead><tr><th>Bill #</th><th>Date</th><th>Employee</th><th>Site / Branch</th><th>Ticket #</th><th style="text-align:right;">Claimed (PKR)</th><th>Status</th></tr></thead>
+              <tbody>
+                ${unsettledBills.map((b) => `
+                  <tr>
+                    <td><strong>${escapeHtml(b.billNumber)}</strong></td>
+                    <td style="white-space:nowrap;">${escapeHtml(b.date)}</td>
+                    <td>${escapeHtml(b.employeeName)}</td>
+                    <td>${escapeHtml(b.siteName)}</td>
+                    <td>${b.ticketSerialNo ? `TKT #${escapeHtml(b.ticketSerialNo)}` : '—'}</td>
+                    <td style="text-align:right; font-weight:700; color:#fbbf24;">${fmtCcPkr(b.amount)}</td>
+                    <td>${escapeHtml(b.status)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      ` : ''}
+    `;
+  } else {
+    // CREDITS TAB (Payments Received -> Complaint App)
+    const allCredits = Array.isArray(res.creditResults) ? res.creditResults : [];
+    const settledPayments = Array.isArray(res.settledPaymentsBreakdown) ? res.settledPaymentsBreakdown : [];
+    const unmatchedPayments = Array.isArray(res.unmatchedComplaintPayments) ? res.unmatchedComplaintPayments : [];
+
+    const filteredCredits = allCredits.filter((c) => {
+      if (statusFilter === 'ADJUSTED' && c.status !== 'ADJUSTED') return false;
+      if (statusFilter === 'NOT_ADJUSTED' && c.status !== 'NOT_ADJUSTED') return false;
+      if (q) {
+        const hay = `${c.date} ${c.description} ${c.amount} ${c.settledAgainstSummary || ''} ${c.reason || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    html += `
+      ${s.complaintSyncWarning ? `
+        <div style="padding:0.55rem 0.8rem; border-radius:8px; background:rgba(245,158,11,0.18); border:1px solid #f59e0b; color:#fde68a; font-size:0.78rem; font-weight:700;">
+          ⚠️ Complaint App Sync Warning: ${escapeHtml(s.complaintSyncWarning)}
+        </div>
+      ` : ''}
+
+      <!-- CREDITS SUMMARY KPIs -->
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:0.55rem;">
+        <div style="padding:0.65rem 0.8rem; border-radius:9px; background:rgba(30,41,59,0.9); border:1px solid rgba(16,185,129,0.4);">
+          <div style="font-size:0.7rem; color:#94a3b8; font-weight:700; text-transform:uppercase;">Total Statement Credits (Payments In)</div>
+          <div style="font-size:1.08rem; font-weight:900; color:#34d399; margin-top:2px;">${fmtCcPkr(s.totalCreditAmount)}</div>
+          <div style="font-size:0.72rem; color:#cbd5e1;">${s.creditCount || 0} incoming transaction(s)</div>
+        </div>
+        <div style="padding:0.65rem 0.8rem; border-radius:9px; background:rgba(16,185,129,0.14); border:1px solid rgba(34,197,94,0.45);">
+          <div style="font-size:0.7rem; color:#86efac; font-weight:700; text-transform:uppercase;">✅ Settled in Complaint App Payments</div>
+          <div style="font-size:1.08rem; font-weight:900; color:#4ade80; margin-top:2px;">${fmtCcPkr(s.adjustedCreditAmount)}</div>
+          <div style="font-size:0.72rem; color:#bbf7d0;">${s.adjustedCreditCount || 0} txns (${s.creditSettlementPercent || 0}%) • ${s.matchedComplaintPaymentsCount || 0} Payment(s)</div>
+        </div>
+        <div style="padding:0.65rem 0.8rem; border-radius:9px; background:rgba(239,68,68,0.14); border:1px solid rgba(239,68,68,0.45);">
+          <div style="font-size:0.7rem; color:#fca5a5; font-weight:700; text-transform:uppercase;">❌ Not Settled (Credits)</div>
+          <div style="font-size:1.08rem; font-weight:900; color:#f87171; margin-top:2px;">${fmtCcPkr(s.unadjustedCreditAmount)}</div>
+          <div style="font-size:0.72rem; color:#fecaca;">${s.unadjustedCreditCount || 0} credit transaction(s)</div>
+        </div>
+        <div style="padding:0.65rem 0.8rem; border-radius:9px; background:rgba(56,189,248,0.12); border:1px solid rgba(56,189,248,0.35);">
+          <div style="font-size:0.7rem; color:#7dd3fc; font-weight:700; text-transform:uppercase;">📋 Complaint App Payments Checked</div>
+          <div style="font-size:1.08rem; font-weight:900; color:#38bdf8; margin-top:2px;">${s.complaintPaymentsChecked || 0} Checked</div>
+          <div style="font-size:0.72rem; color:#bae6fd;">${s.unmatchedComplaintPaymentsCount || 0} unmatched (${fmtCcPkr(s.unmatchedComplaintPaymentsAmount)})</div>
+        </div>
+      </div>
+
+      <!-- CREDITS FILTER + SEPARATE DOWNLOAD BAR -->
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.55rem; padding:0.55rem 0.75rem; border-radius:9px; background:rgba(15,23,42,0.75); border:1px solid rgba(16,185,129,0.3);">
+        <div style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
+          <button type="button" onclick="setAdminCrossCheckStatusFilter('ALL')" style="padding:0.32rem 0.65rem; border-radius:6px; font-size:0.74rem; font-weight:700; cursor:pointer; background:${statusFilter === 'ALL' ? 'rgba(16,185,129,0.3)' : 'rgba(15,23,42,0.9)'}; border:1px solid #10b981; color:#fff;">All Credits (${allCredits.length})</button>
+          <button type="button" onclick="setAdminCrossCheckStatusFilter('ADJUSTED')" style="padding:0.32rem 0.65rem; border-radius:6px; font-size:0.74rem; font-weight:700; cursor:pointer; background:${statusFilter === 'ADJUSTED' ? 'rgba(16,185,129,0.35)' : 'rgba(15,23,42,0.9)'}; border:1px solid #22c55e; color:#86efac;">✅ Settled (${s.adjustedCreditCount || 0})</button>
+          <button type="button" onclick="setAdminCrossCheckStatusFilter('NOT_ADJUSTED')" style="padding:0.32rem 0.65rem; border-radius:6px; font-size:0.74rem; font-weight:700; cursor:pointer; background:${statusFilter === 'NOT_ADJUSTED' ? 'rgba(239,68,68,0.35)' : 'rgba(15,23,42,0.9)'}; border:1px solid #ef4444; color:#fca5a5;">❌ Not Settled (${s.unadjustedCreditCount || 0})</button>
+          <input id="admin-cc-search-input" type="text" value="${escapeHtml(currentAdminCrossCheckSearch)}" oninput="setAdminCrossCheckSearch(this.value)" placeholder="Search client, branch, ticket #, narration..." style="padding:0.32rem 0.65rem; border-radius:6px; border:1px solid rgba(255,255,255,0.18); background:rgba(0,0,0,0.35); color:#fff; font-size:0.76rem; min-width:210px;">
+        </div>
+        <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+          <button type="button" onclick="downloadAdminCrossCheckExcel('CREDITS')" style="padding:0.42rem 0.85rem; border-radius:7px; border:none; background:#10b981; color:#0f172a; font-weight:800; font-size:0.77rem; cursor:pointer;">📊 Download Credits Excel (.xlsx)</button>
+          <button type="button" onclick="downloadAdminCrossCheckPdf('CREDITS')" style="padding:0.42rem 0.85rem; border-radius:7px; border:1px solid #34d399; background:rgba(16,185,129,0.2); color:#d1fae5; font-weight:800; font-size:0.77rem; cursor:pointer;">📄 Download Credits PDF</button>
+        </div>
+      </div>
+
+      <!-- TABLE 1: STATEMENT CREDITS VS COMPLAINT APP PAYMENTS -->
+      <div>
+        <div style="font-size:0.8rem; font-weight:800; color:#34d399; margin-bottom:5px;">1. Statement Credits (Payments In) vs Complaint App Payment Received (${filteredCredits.length} of ${allCredits.length})</div>
+        <div style="max-height:340px; overflow:auto; border:1px solid rgba(255,255,255,0.08); border-radius:8px;">
+          <table class="data-table" style="width:100%; font-size:0.75rem;">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Date</th>
+                <th>Bank Description / Narration</th>
+                <th style="text-align:right;">Credit (PKR)</th>
+                <th>Status</th>
+                <th>Payment Received Against (Complaint App — Kis Kis K Against Aye Hai)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${filteredCredits.length === 0
+                ? '<tr><td colspan="6" style="text-align:center; padding:1rem; color:#94a3b8;">No credit transactions match this filter.</td></tr>'
+                : filteredCredits.map((c) => {
+                    const ok = c.status === 'ADJUSTED';
+                    const paysHtml = ok && Array.isArray(c.matchedPayments) && c.matchedPayments.length > 0
+                      ? `<div style="display:grid; gap:4px;">${c.matchedPayments.map((p) => `
+                          <div style="padding:4px 7px; border-radius:6px; background:rgba(16,185,129,0.16); border:1px solid rgba(34,197,94,0.35);">
+                            ${p.ticketSerialNo ? `<strong style="color:#fde68a;">TKT #${escapeHtml(p.ticketSerialNo)}</strong> • ` : ''}
+                            <strong style="color:#fff;">${escapeHtml(p.clientName)}</strong>
+                            ${p.branchName ? ` — <span style="color:#bae6fd;">${escapeHtml(p.branchName)}</span>` : ''}
+                            ${p.workNature ? ` <span style="color:#c4b5fd;">[${escapeHtml(p.workNature)}]</span>` : ''}
+                            — <strong style="color:#4ade80;">${fmtCcPkr(p.matchedAmount)}</strong>
+                            ${p.taxDeducted > 0 ? ` <span style="color:#fbbf24;">(Tax: ${fmtCcPkr(p.taxDeducted)})</span>` : ''}
+                            <div style="font-size:0.69rem; color:#94a3b8;">Payment #${p.id} • Date: ${escapeHtml(p.date)} • Logged by: ${escapeHtml(p.loggedBy)}${p.ticketSubject ? ` • ${escapeHtml(p.ticketSubject.slice(0, 65))}` : ''}</div>
+                          </div>
+                        `).join('')}</div>`
+                      : `<span style="color:#fca5a5;">${escapeHtml(c.reason || 'Not settled in Complaint App')}</span>`;
+                    return `<tr style="background:${ok ? 'rgba(16,185,129,0.08)' : 'rgba(239,68,68,0.07)'};">
+                      <td>${c.index}</td>
+                      <td style="white-space:nowrap;">${escapeHtml(c.date)}</td>
+                      <td style="max-width:260px;">${escapeHtml(c.description || '')}</td>
+                      <td style="text-align:right; font-weight:800; white-space:nowrap; color:${ok ? '#4ade80' : '#f87171'};">${fmtCcPkr(c.amount)}</td>
+                      <td style="white-space:nowrap;"><span style="padding:2px 7px; border-radius:999px; font-weight:800; background:${ok ? 'rgba(16,185,129,0.25)' : 'rgba(239,68,68,0.25)'}; color:${ok ? '#4ade80' : '#fca5a5'};">${ok ? '✅ SETTLED' : '❌ NOT SETTLED'}</span></td>
+                      <td>${paysHtml}</td>
+                    </tr>`;
+                  }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- TABLE 2: SETTLED COMPLAINT PAYMENTS BREAKDOWN (KIS KIS K AGAINST YE PAYMENT AYE HAI) -->
+      ${settledPayments.length > 0 ? `
+        <div>
+          <div style="font-size:0.8rem; font-weight:800; color:#4ade80; margin-bottom:5px;">2. Complaint App Payments Breakdown — Kis Kis K Against Ye Payment Aye Hai (${settledPayments.length} Payment(s) • ${fmtCcPkr(s.matchedComplaintPaymentsAmount)})</div>
+          <div style="max-height:260px; overflow:auto; border:1px solid rgba(34,197,94,0.28); border-radius:8px;">
+            <table class="data-table" style="width:100%; font-size:0.74rem;">
+              <thead>
+                <tr>
+                  <th>Ticket #</th>
+                  <th>Client / Bank</th>
+                  <th>Branch / Site</th>
+                  <th>Work Nature</th>
+                  <th>Complaint Subject</th>
+                  <th>Logged By</th>
+                  <th>Payment Date</th>
+                  <th style="text-align:right;">Amount</th>
+                  <th>Bank Credit Date &amp; Narration</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${settledPayments.map((p) => `
+                  <tr style="background:rgba(16,185,129,0.07);">
+                    <td><strong style="color:#fde68a;">${p.ticketSerialNo ? `TKT #${escapeHtml(p.ticketSerialNo)}` : `#${p.id}`}</strong></td>
+                    <td><strong>${escapeHtml(p.clientName)}</strong></td>
+                    <td>${escapeHtml(p.branchName || '—')}</td>
+                    <td>${escapeHtml(p.workNature || '—')}</td>
+                    <td style="max-width:190px;">${escapeHtml((p.ticketSubject || p.notes || '—').slice(0, 65))}</td>
+                    <td>${escapeHtml(p.loggedBy)}</td>
+                    <td style="white-space:nowrap;">${escapeHtml(p.date)}</td>
+                    <td style="text-align:right; font-weight:800; color:#4ade80; white-space:nowrap;">${fmtCcPkr(p.matchedAmount)}${p.taxDeducted > 0 ? `<div style="font-size:0.66rem; color:#fbbf24;">Tax: ${fmtCcPkr(p.taxDeducted)}</div>` : ''}</td>
+                    <td style="font-size:0.71rem; color:#cbd5e1;"><strong>${escapeHtml(p.txDate)}</strong> (${fmtCcPkr(p.txAmount)}) — ${escapeHtml((p.txDescription || '').slice(0, 60))}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : ''}
+
+      ${unmatchedPayments.length > 0 ? `
+        <details style="border:1px solid rgba(56,189,248,0.35); border-radius:8px; padding:0.55rem 0.75rem; background:rgba(56,189,248,0.06);">
+          <summary style="cursor:pointer; font-size:0.78rem; font-weight:800; color:#7dd3fc;">ℹ️ Unmatched Complaint App Payments in Statement Period (${unmatchedPayments.length} payment(s) • ${fmtCcPkr(s.unmatchedComplaintPaymentsAmount)}) — Click to view</summary>
+          <div style="max-height:220px; overflow:auto; margin-top:0.5rem;">
+            <table class="data-table" style="width:100%; font-size:0.73rem;">
+              <thead><tr><th>Payment #</th><th>Ticket #</th><th>Client / Bank</th><th>Branch / Site</th><th>Logged By</th><th>Date</th><th style="text-align:right;">Amount (PKR)</th></tr></thead>
+              <tbody>
+                ${unmatchedPayments.map((p) => `
+                  <tr>
+                    <td>#${p.id}</td>
+                    <td>${p.ticketSerialNo ? `TKT #${escapeHtml(p.ticketSerialNo)}` : '—'}</td>
+                    <td><strong>${escapeHtml(p.clientName)}</strong></td>
+                    <td>${escapeHtml(p.branchName || '—')}</td>
+                    <td>${escapeHtml(p.loggedBy)}</td>
+                    <td style="white-space:nowrap;">${escapeHtml(p.date)}</td>
+                    <td style="text-align:right; font-weight:700; color:#38bdf8;">${fmtCcPkr(p.amount)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      ` : ''}
+    `;
   }
 
-  if (Array.isArray(res.creditResults) && res.creditResults.length > 0) {
-    html += `
-      <div>
-        <div style="font-size:0.78rem; font-weight:800; color:#34d399; margin-bottom:4px;">Statement Credits vs Complaint App Payment Received (${res.creditResults.length})</div>
-        <table class="data-table" style="width:100%; font-size:0.76rem;">
-          <thead><tr><th>Date</th><th>Description</th><th>Credit (PKR)</th><th>Status</th><th>Matched Complaint Payment / Reason</th></tr></thead>
-          <tbody>
-            ${res.creditResults.map((c) => {
-              const ok = c.status === 'ADJUSTED';
-              return `<tr style="background:${ok ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.08)'};">
-                <td style="white-space:nowrap;">${escapeHtml(c.date)}</td>
-                <td>${escapeHtml((c.description || '').slice(0, 70))}</td>
-                <td style="font-weight:800; color:${ok ? '#4ade80' : '#f87171'};">Rs. ${Number(c.amount || 0).toLocaleString()}</td>
-                <td><span style="padding:2px 7px; border-radius:999px; font-weight:800; background:${ok ? 'rgba(16,185,129,0.25)' : 'rgba(239,68,68,0.25)'}; color:${ok ? '#4ade80' : '#fca5a5'};">${ok ? '✅ ADJUSTED' : '❌ NOT ADJUSTED'}</span></td>
-                <td>${escapeHtml(c.reason || '')}</td>
-              </tr>`;
-            }).join('')}
-          </tbody>
-        </table>
-      </div>`;
-  }
-
-  tablesEl.innerHTML = html || '<div style="font-size:0.8rem; color:#94a3b8;">No transactions found.</div>';
+  paneEl.innerHTML = html;
   wrap.classList.remove('hidden');
+
+  if (opts.preserveSearchFocus) {
+    const inp = document.getElementById('admin-cc-search-input');
+    if (inp) {
+      inp.focus();
+      const len = inp.value.length;
+      inp.setSelectionRange(len, len);
+    }
+  }
+}
+
+async function downloadAdminCrossCheckExcel(side) {
+  const res = currentAdminCrossCheckResult;
+  if (!res) {
+    showToast('Pehle bank statement cross-check run karein.', 'warning');
+    return;
+  }
+  const isDebits = side !== 'CREDITS';
+  const s = res.summary || {};
+  const slug = getCcReportSlug(res);
+
+  if (!window.ExcelJS) {
+    // CSV fallback if ExcelJS CDN unavailable
+    const escCsv = (v) => `"${String(v === null || v === undefined ? '' : v).replace(/"/g, '""')}"`;
+    const rows = isDebits
+      ? [
+          ['Sr#', 'Date', 'Bank Description', 'Debit (PKR)', 'Status', 'Settled (PKR)', 'Unsettled (PKR)', 'Settled Against (Bill Management)'],
+          ...(res.debitResults || []).map((d) => [d.index, d.date, d.description, d.amount, d.status === 'ADJUSTED' ? 'SETTLED' : 'NOT SETTLED', d.settledAmount || 0, d.unsettledAmount || 0, d.settledAgainstSummary || d.reason || '']),
+        ]
+      : [
+          ['Sr#', 'Date', 'Bank Description', 'Credit (PKR)', 'Status', 'Settled (PKR)', 'Unsettled (PKR)', 'Payment Received Against (Complaint App)'],
+          ...(res.creditResults || []).map((c) => [c.index, c.date, c.description, c.amount, c.status === 'ADJUSTED' ? 'SETTLED' : 'NOT SETTLED', c.settledAmount || 0, c.unsettledAmount || 0, c.settledAgainstSummary || c.reason || '']),
+        ];
+    const blob = new Blob(['\uFEFF' + rows.map((r) => r.map(escCsv).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = isDebits ? `Debits_Bill_Management_${slug}.csv` : `Credits_Complaint_Payments_${slug}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    return;
+  }
+
+  try {
+    const wb = new window.ExcelJS.Workbook();
+    wb.creator = 'Fast Engineering Solutions';
+    wb.created = new Date();
+
+    const styleHeader = (row, argb = 'FF0F172A') => {
+      row.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10.5 };
+      row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb } };
+      row.alignment = { vertical: 'middle', wrapText: true };
+      row.height = 24;
+    };
+    const styleTotal = (row) => {
+      row.font = { bold: true, color: { argb: 'FF0F172A' }, size: 10.5 };
+      row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+    };
+    const styleStatusCell = (cell, ok) => {
+      cell.font = { bold: true, color: { argb: ok ? 'FF166534' : 'FF991B1B' } };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ok ? 'FFDCFCE7' : 'FFFEE2E2' } };
+    };
+
+    if (isDebits) {
+      const debits = res.debitResults || [];
+      const settledBills = res.settledBillsBreakdown || [];
+      const unsettledDebits = debits.filter((d) => d.status !== 'ADJUSTED');
+      const unsettledBills = res.unadjustedBills || [];
+
+      // Sheet 1: Summary
+      const wsSum = wb.addWorksheet('Debits_Summary');
+      wsSum.addRow(['FAST ENGINEERING SOLUTIONS — BANK DEBITS (PAID OUT) & BILL MANAGEMENT SETTLEMENT']);
+      wsSum.getRow(1).font = { bold: true, size: 13, color: { argb: 'FF0F172A' } };
+      wsSum.addRow(['Statement File', res.fileName || 'Bank Statement', 'Statement Period', res.period || '—']);
+      wsSum.addRow(['Generated At', new Date().toLocaleString(), 'Date Tolerance', `±${res.dateToleranceDays || 0} days`]);
+      wsSum.addRow([]);
+      wsSum.addRow(['Metric', 'Count', 'Amount (PKR)', 'Notes']);
+      styleHeader(wsSum.getRow(5), 'FF0369A1');
+      wsSum.addRow(['Total Statement Debits (Paid Out)', s.debitCount || 0, s.totalDebitAmount || 0, 'All outgoing bank debit entries in uploaded statement']);
+      const rSet = wsSum.addRow(['Settled in Bill Management', s.adjustedDebitCount || 0, s.adjustedDebitAmount || 0, `${s.debitSettlementPercent || 0}% of total debits settled against ${s.adjustedBillsCount || 0} Bill(s)`]);
+      styleStatusCell(rSet.getCell(1), true);
+      const rUnset = wsSum.addRow(['Not Settled (Unmatched Debits)', s.unadjustedDebitCount || 0, s.unadjustedDebitAmount || 0, 'Bank debits with no matching Bill Management entry']);
+      styleStatusCell(rUnset.getCell(1), false);
+      wsSum.addRow(['Total Bills Settled (Breakdown Rows)', s.adjustedBillsCount || 0, s.adjustedBillsTotalAmount || 0, 'See sheet "Settled_Against_Bills" for exact person/site/bill details']);
+      wsSum.addRow(['Unsettled Bills in Statement Period', s.unadjustedBillsInPeriodCount || 0, s.unadjustedBillsInPeriodAmount || 0, 'Bills in Bill Management during this period without a matching bank debit']);
+      wsSum.columns = [{ width: 38 }, { width: 14 }, { width: 20 }, { width: 55 }];
+
+      // Sheet 2: All Debits
+      const wsAll = wb.addWorksheet('All_Debits_Statement');
+      wsAll.addRow(['Sr#', 'Date', 'Bank Description / Narration', 'Debit (PKR)', 'Status', 'Settled (PKR)', 'Unsettled (PKR)', 'Matched Bills Count', 'Settled Against (Bill #, Employee, Site, Ticket #)', 'Remarks']);
+      styleHeader(wsAll.getRow(1), 'FF0F172A');
+      debits.forEach((d) => {
+        const ok = d.status === 'ADJUSTED';
+        const row = wsAll.addRow([
+          d.index,
+          d.date,
+          d.description || '',
+          d.amount || 0,
+          ok ? 'SETTLED' : 'NOT SETTLED',
+          d.settledAmount || 0,
+          d.unsettledAmount || 0,
+          (d.matchedBills || []).length,
+          d.settledAgainstSummary || '—',
+          d.reason || '',
+        ]);
+        styleStatusCell(row.getCell(5), ok);
+      });
+      styleTotal(wsAll.addRow(['GRAND TOTAL', `${debits.length} Debits`, '', s.totalDebitAmount || 0, `${s.debitSettlementPercent || 0}% Settled`, s.adjustedDebitAmount || 0, s.unadjustedDebitAmount || 0, s.adjustedBillsCount || 0, '', '']));
+      wsAll.columns = [{ width: 7 }, { width: 13 }, { width: 42 }, { width: 16 }, { width: 15 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 52 }, { width: 42 }];
+
+      // Sheet 3: Settled Against Bills (Kis Kis K Against Howa)
+      const wsBills = wb.addWorksheet('Settled_Against_Bills');
+      wsBills.addRow(['Sr#', 'Bank Debit Date', 'Bank Debit (PKR)', 'Bank Narration', 'Match Type', 'Bill #', 'Bill Date', 'Employee Name', 'Site / Branch', 'Category', 'Ticket #', 'Claimed (PKR)', 'Approved (PKR)', 'Settled Amt (PKR)', 'Bill Status', 'Bill Description']);
+      styleHeader(wsBills.getRow(1), 'FF047857');
+      settledBills.forEach((b, idx) => {
+        wsBills.addRow([
+          idx + 1,
+          b.txDate,
+          b.txAmount || 0,
+          b.txDescription || '',
+          b.matchType || 'Single Bill Match',
+          b.billNumber,
+          b.date,
+          b.employeeName,
+          b.siteName,
+          b.billCategory === 'OTHER_EXPENSES' ? 'Other Expenses' : 'Site',
+          b.ticketSerialNo ? `TKT #${b.ticketSerialNo}` : '—',
+          b.claimedAmount || 0,
+          b.approvedAmount ?? '',
+          b.matchedAmount || 0,
+          b.status || '',
+          b.description || '',
+        ]);
+      });
+      styleTotal(wsBills.addRow(['TOTAL', `${settledBills.length} Bill(s)`, '', '', '', '', '', '', '', '', '', '', '', s.adjustedBillsTotalAmount || 0, '', '']));
+      wsBills.columns = [{ width: 7 }, { width: 14 }, { width: 16 }, { width: 38 }, { width: 18 }, { width: 15 }, { width: 13 }, { width: 22 }, { width: 24 }, { width: 15 }, { width: 13 }, { width: 15 }, { width: 15 }, { width: 16 }, { width: 16 }, { width: 34 }];
+
+      // Sheet 4: Unsettled Debits
+      const wsUnDeb = wb.addWorksheet('Unsettled_Debits');
+      wsUnDeb.addRow(['Sr#', 'Date', 'Bank Description / Narration', 'Unsettled Debit (PKR)', 'Reason']);
+      styleHeader(wsUnDeb.getRow(1), 'FFB91C1C');
+      unsettledDebits.forEach((d, idx) => {
+        wsUnDeb.addRow([idx + 1, d.date, d.description || '', d.amount || 0, d.reason || '']);
+      });
+      styleTotal(wsUnDeb.addRow(['TOTAL', `${unsettledDebits.length} Unsettled`, '', s.unadjustedDebitAmount || 0, '']));
+      wsUnDeb.columns = [{ width: 7 }, { width: 14 }, { width: 46 }, { width: 20 }, { width: 48 }];
+
+      // Sheet 5: Unsettled Bills In Period
+      const wsUnBills = wb.addWorksheet('Unsettled_Bills_In_Period');
+      wsUnBills.addRow(['Sr#', 'Bill #', 'Bill Date', 'Employee Name', 'Site / Branch', 'Category', 'Ticket #', 'Claimed (PKR)', 'Status', 'Description']);
+      styleHeader(wsUnBills.getRow(1), 'FFB45309');
+      unsettledBills.forEach((b, idx) => {
+        wsUnBills.addRow([idx + 1, b.billNumber, b.date, b.employeeName, b.siteName, b.billCategory === 'OTHER_EXPENSES' ? 'Other Expenses' : 'Site', b.ticketSerialNo ? `TKT #${b.ticketSerialNo}` : '—', b.amount || 0, b.status || '', b.description || '']);
+      });
+      styleTotal(wsUnBills.addRow(['TOTAL', `${unsettledBills.length} Bill(s)`, '', '', '', '', '', s.unadjustedBillsInPeriodAmount || 0, '', '']));
+      wsUnBills.columns = [{ width: 7 }, { width: 15 }, { width: 13 }, { width: 22 }, { width: 24 }, { width: 15 }, { width: 13 }, { width: 16 }, { width: 16 }, { width: 36 }];
+    } else {
+      const credits = res.creditResults || [];
+      const settledPays = res.settledPaymentsBreakdown || [];
+      const unsettledCredits = credits.filter((c) => c.status !== 'ADJUSTED');
+      const unmatchedPays = res.unmatchedComplaintPayments || [];
+
+      // Sheet 1: Summary
+      const wsSum = wb.addWorksheet('Credits_Summary');
+      wsSum.addRow(['FAST ENGINEERING SOLUTIONS — BANK CREDITS (PAYMENTS IN) & COMPLAINT APP SETTLEMENT']);
+      wsSum.getRow(1).font = { bold: true, size: 13, color: { argb: 'FF0F172A' } };
+      wsSum.addRow(['Statement File', res.fileName || 'Bank Statement', 'Statement Period', res.period || '—']);
+      wsSum.addRow(['Generated At', new Date().toLocaleString(), 'Date Tolerance', `±${res.dateToleranceDays || 0} days`]);
+      wsSum.addRow([]);
+      wsSum.addRow(['Metric', 'Count', 'Amount (PKR)', 'Notes']);
+      styleHeader(wsSum.getRow(5), 'FF047857');
+      wsSum.addRow(['Total Statement Credits (Payments In)', s.creditCount || 0, s.totalCreditAmount || 0, 'All incoming bank credit / deposit entries in uploaded statement']);
+      const rSet = wsSum.addRow(['Settled with Complaint App Payments', s.adjustedCreditCount || 0, s.adjustedCreditAmount || 0, `${s.creditSettlementPercent || 0}% of total credits matched against ${s.matchedComplaintPaymentsCount || 0} Complaint Payment(s)`]);
+      styleStatusCell(rSet.getCell(1), true);
+      const rUnset = wsSum.addRow(['Not Settled (Unmatched Credits)', s.unadjustedCreditCount || 0, s.unadjustedCreditAmount || 0, s.complaintSyncWarning ? `Sync Warning: ${s.complaintSyncWarning}` : 'Bank credits with no matching Complaint App Payment Received']);
+      styleStatusCell(rUnset.getCell(1), false);
+      wsSum.addRow(['Matched Complaint Payments (Breakdown)', s.matchedComplaintPaymentsCount || 0, s.matchedComplaintPaymentsAmount || 0, 'See sheet "Settled_Complaint_Payments" for exact client/branch/ticket details']);
+      wsSum.addRow(['Unmatched Complaint Payments in Period', s.unmatchedComplaintPaymentsCount || 0, s.unmatchedComplaintPaymentsAmount || 0, 'Complaint App payments logged in this period without a matching bank credit']);
+      wsSum.columns = [{ width: 38 }, { width: 14 }, { width: 20 }, { width: 58 }];
+
+      // Sheet 2: All Credits
+      const wsAll = wb.addWorksheet('All_Credits_Statement');
+      wsAll.addRow(['Sr#', 'Date', 'Bank Description / Narration', 'Credit (PKR)', 'Status', 'Settled (PKR)', 'Unsettled (PKR)', 'Matched Payments Count', 'Payment Received Against (Ticket #, Client, Branch, Logged By)', 'Remarks']);
+      styleHeader(wsAll.getRow(1), 'FF0F172A');
+      credits.forEach((c) => {
+        const ok = c.status === 'ADJUSTED';
+        const row = wsAll.addRow([
+          c.index,
+          c.date,
+          c.description || '',
+          c.amount || 0,
+          ok ? 'SETTLED' : 'NOT SETTLED',
+          c.settledAmount || 0,
+          c.unsettledAmount || 0,
+          (c.matchedPayments || []).length,
+          c.settledAgainstSummary || '—',
+          c.reason || '',
+        ]);
+        styleStatusCell(row.getCell(5), ok);
+      });
+      styleTotal(wsAll.addRow(['GRAND TOTAL', `${credits.length} Credits`, '', s.totalCreditAmount || 0, `${s.creditSettlementPercent || 0}% Settled`, s.adjustedCreditAmount || 0, s.unadjustedCreditAmount || 0, s.matchedComplaintPaymentsCount || 0, '', '']));
+      wsAll.columns = [{ width: 7 }, { width: 13 }, { width: 42 }, { width: 16 }, { width: 15 }, { width: 16 }, { width: 16 }, { width: 18 }, { width: 54 }, { width: 44 }];
+
+      // Sheet 3: Settled Complaint Payments (Kis Kis K Against Ye Payment Aye Hai)
+      const wsPays = wb.addWorksheet('Settled_Complaint_Payments');
+      wsPays.addRow(['Sr#', 'Bank Credit Date', 'Bank Credit (PKR)', 'Bank Narration', 'Match Type', 'Payment ID', 'Ticket #', 'Client / Bank Name', 'Branch / Site', 'Work Nature', 'Complaint Subject', 'Logged By', 'Payment Date', 'Payment Amt (PKR)', 'Tax Deducted (PKR)', 'Settled Amt (PKR)', 'Notes']);
+      styleHeader(wsPays.getRow(1), 'FF047857');
+      settledPays.forEach((p, idx) => {
+        wsPays.addRow([
+          idx + 1,
+          p.txDate,
+          p.txAmount || 0,
+          p.txDescription || '',
+          p.matchType || 'Single Payment Match',
+          `#${p.id}`,
+          p.ticketSerialNo ? `TKT #${p.ticketSerialNo}` : '—',
+          p.clientName || 'Client',
+          p.branchName || '—',
+          p.workNature || '—',
+          p.ticketSubject || '—',
+          p.loggedBy || 'Complaint Staff',
+          p.date,
+          p.amount || 0,
+          p.taxDeducted || 0,
+          p.matchedAmount || 0,
+          p.notes || '',
+        ]);
+      });
+      styleTotal(wsPays.addRow(['TOTAL', `${settledPays.length} Payment(s)`, '', '', '', '', '', '', '', '', '', '', '', '', '', s.matchedComplaintPaymentsAmount || 0, '']));
+      wsPays.columns = [{ width: 7 }, { width: 14 }, { width: 16 }, { width: 38 }, { width: 18 }, { width: 12 }, { width: 13 }, { width: 22 }, { width: 24 }, { width: 15 }, { width: 32 }, { width: 18 }, { width: 13 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 32 }];
+
+      // Sheet 4: Unsettled Credits
+      const wsUnCred = wb.addWorksheet('Unsettled_Credits');
+      wsUnCred.addRow(['Sr#', 'Date', 'Bank Description / Narration', 'Unsettled Credit (PKR)', 'Reason']);
+      styleHeader(wsUnCred.getRow(1), 'FFB91C1C');
+      unsettledCredits.forEach((c, idx) => {
+        wsUnCred.addRow([idx + 1, c.date, c.description || '', c.amount || 0, c.reason || '']);
+      });
+      styleTotal(wsUnCred.addRow(['TOTAL', `${unsettledCredits.length} Unsettled`, '', s.unadjustedCreditAmount || 0, '']));
+      wsUnCred.columns = [{ width: 7 }, { width: 14 }, { width: 46 }, { width: 20 }, { width: 48 }];
+
+      // Sheet 5: Unmatched Complaint Payments
+      const wsUnPays = wb.addWorksheet('Unmatched_Complaint_Payments');
+      wsUnPays.addRow(['Sr#', 'Payment ID', 'Ticket #', 'Client / Bank Name', 'Branch / Site', 'Work Nature', 'Logged By', 'Payment Date', 'Amount (PKR)', 'Tax Deducted (PKR)', 'Notes']);
+      styleHeader(wsUnPays.getRow(1), 'FF0369A1');
+      unmatchedPays.forEach((p, idx) => {
+        wsUnPays.addRow([idx + 1, `#${p.id}`, p.ticketSerialNo ? `TKT #${p.ticketSerialNo}` : '—', p.clientName || 'Client', p.branchName || '—', p.workNature || '—', p.loggedBy || '', p.date, p.amount || 0, p.taxDeducted || 0, p.notes || '']);
+      });
+      styleTotal(wsUnPays.addRow(['TOTAL', `${unmatchedPays.length} Payment(s)`, '', '', '', '', '', '', s.unmatchedComplaintPaymentsAmount || 0, '', '']));
+      wsUnPays.columns = [{ width: 7 }, { width: 12 }, { width: 13 }, { width: 22 }, { width: 24 }, { width: 15 }, { width: 18 }, { width: 13 }, { width: 16 }, { width: 16 }, { width: 36 }];
+    }
+
+    const buffer = await wb.xlsx.writeBuffer();
+    const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = isDebits
+      ? `Debits_Bill_Management_Settlement_${slug}.xlsx`
+      : `Credits_Complaint_Payments_Settlement_${slug}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    showToast(isDebits ? 'Downloaded Debits (Bill Management Settlement) Excel!' : 'Downloaded Credits (Complaint App Payments Settlement) Excel!', 'success');
+  } catch (err) {
+    showToast('Excel export failed: ' + (err.message || ''), 'error');
+  }
+}
+window.downloadAdminCrossCheckExcel = downloadAdminCrossCheckExcel;
+
+async function downloadAdminCrossCheckPdf(side) {
+  const res = currentAdminCrossCheckResult;
+  if (!res) {
+    showToast('Pehle bank statement cross-check run karein.', 'warning');
+    return;
+  }
+  if (!window.html2pdf) {
+    window.print();
+    return;
+  }
+  const isDebits = side !== 'CREDITS';
+  const s = res.summary || {};
+  const slug = getCcReportSlug(res);
+
+  const container = document.createElement('div');
+  container.style.cssText = 'padding:16px; font-family:Inter,Arial,sans-serif; color:#0f172a; background:#ffffff; font-size:10.5px;';
+
+  if (isDebits) {
+    const debits = res.debitResults || [];
+    const settledBills = res.settledBillsBreakdown || [];
+    container.innerHTML = `
+      <div style="border-bottom:2px solid #0284c7; padding-bottom:8px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:flex-start;">
+        <div>
+          <h2 style="margin:0; font-size:16px; color:#0f172a;">FAST ENGINEERING SOLUTIONS — BANK DEBITS (PAID OUT) &amp; BILL MANAGEMENT SETTLEMENT</h2>
+          <div style="margin-top:3px; color:#475569; font-size:10.5px;">Statement: <strong>${escapeHtml(res.fileName || 'Bank Statement')}</strong> | Period: <strong>${escapeHtml(res.period || '—')}</strong> | Tolerance: <strong>±${res.dateToleranceDays || 0}d</strong></div>
+        </div>
+        <div style="text-align:right; font-size:9.5px; color:#64748b;">Generated: ${new Date().toLocaleString()}</div>
+      </div>
+      <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-bottom:12px;">
+        <div style="padding:7px; border:1px solid #cbd5e1; border-radius:6px;"><div style="font-size:9px; color:#475569; font-weight:700;">TOTAL DEBITS</div><div style="font-size:13px; font-weight:800; color:#0369a1;">${fmtCcPkr(s.totalDebitAmount)}</div><div style="font-size:9px; color:#64748b;">${s.debitCount || 0} transactions</div></div>
+        <div style="padding:7px; border:1px solid #86efac; background:#f0fdf4; border-radius:6px;"><div style="font-size:9px; color:#166534; font-weight:700;">SETTLED IN BILL MANAGEMENT</div><div style="font-size:13px; font-weight:800; color:#15803d;">${fmtCcPkr(s.adjustedDebitAmount)}</div><div style="font-size:9px; color:#166534;">${s.adjustedDebitCount || 0} txns (${s.debitSettlementPercent || 0}%) • ${s.adjustedBillsCount || 0} bills</div></div>
+        <div style="padding:7px; border:1px solid #fca5a5; background:#fef2f2; border-radius:6px;"><div style="font-size:9px; color:#991b1b; font-weight:700;">NOT SETTLED DEBITS</div><div style="font-size:13px; font-weight:800; color:#b91c1c;">${fmtCcPkr(s.unadjustedDebitAmount)}</div><div style="font-size:9px; color:#991b1b;">${s.unadjustedDebitCount || 0} transactions</div></div>
+        <div style="padding:7px; border:1px solid #fcd34d; background:#fffbeb; border-radius:6px;"><div style="font-size:9px; color:#92400e; font-weight:700;">UNSETTLED BILLS IN PERIOD</div><div style="font-size:13px; font-weight:800; color:#b45309;">${fmtCcPkr(s.unadjustedBillsInPeriodAmount)}</div><div style="font-size:9px; color:#92400e;">${s.unadjustedBillsInPeriodCount || 0} bills</div></div>
+      </div>
+      ${settledBills.length > 0 ? `
+        <h3 style="font-size:12px; margin:10px 0 5px; color:#15803d;">1. Settled Bills Breakdown — Kis Kis K Against Settle Howa (${settledBills.length} Bills • ${fmtCcPkr(s.adjustedBillsTotalAmount)})</h3>
+        <table style="width:100%; border-collapse:collapse; margin-bottom:12px; font-size:9.2px;">
+          <thead><tr style="background:#0f172a; color:#fff;"><th style="padding:4px; text-align:left;">Bill #</th><th style="padding:4px; text-align:left;">Bill Date</th><th style="padding:4px; text-align:left;">Employee</th><th style="padding:4px; text-align:left;">Site / Branch</th><th style="padding:4px; text-align:left;">Ticket #</th><th style="padding:4px; text-align:right;">Settled PKR</th><th style="padding:4px; text-align:left;">Bank Debit Date &amp; Narration</th></tr></thead>
+          <tbody>${settledBills.map((b) => `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:4px; font-weight:700;">${escapeHtml(b.billNumber)}</td><td style="padding:4px;">${escapeHtml(b.date)}</td><td style="padding:4px; font-weight:700;">${escapeHtml(b.employeeName)}</td><td style="padding:4px;">${escapeHtml(b.siteName)}</td><td style="padding:4px;">${b.ticketSerialNo ? `TKT #${escapeHtml(b.ticketSerialNo)}` : '—'}</td><td style="padding:4px; text-align:right; font-weight:700; color:#15803d;">${fmtCcPkr(b.matchedAmount)}</td><td style="padding:4px;">${escapeHtml(b.txDate)} (${fmtCcPkr(b.txAmount)}) — ${escapeHtml((b.txDescription || '').slice(0, 55))}</td></tr>`).join('')}</tbody>
+        </table>
+      ` : ''}
+      <h3 style="font-size:12px; margin:10px 0 5px; color:#0f172a;">2. All Statement Debits Register (${debits.length})</h3>
+      <table style="width:100%; border-collapse:collapse; font-size:9.2px;">
+        <thead><tr style="background:#0f172a; color:#fff;"><th style="padding:4px;">#</th><th style="padding:4px; text-align:left;">Date</th><th style="padding:4px; text-align:left;">Bank Narration</th><th style="padding:4px; text-align:right;">Debit PKR</th><th style="padding:4px;">Status</th><th style="padding:4px; text-align:left;">Settled Against / Reason</th></tr></thead>
+        <tbody>${debits.map((d) => {
+          const ok = d.status === 'ADJUSTED';
+          return `<tr style="border-bottom:1px solid #e2e8f0; background:${ok ? '#f0fdf4' : '#fef2f2'};"><td style="padding:4px; text-align:center;">${d.index}</td><td style="padding:4px; white-space:nowrap;">${escapeHtml(d.date)}</td><td style="padding:4px;">${escapeHtml((d.description || '').slice(0, 65))}</td><td style="padding:4px; text-align:right; font-weight:700;">${fmtCcPkr(d.amount)}</td><td style="padding:4px; text-align:center; font-weight:700; color:${ok ? '#15803d' : '#b91c1c'};">${ok ? 'SETTLED' : 'NOT SETTLED'}</td><td style="padding:4px;">${escapeHtml(d.settledAgainstSummary || d.reason || '')}</td></tr>`;
+        }).join('')}</tbody>
+      </table>
+    `;
+  } else {
+    const credits = res.creditResults || [];
+    const settledPays = res.settledPaymentsBreakdown || [];
+    container.innerHTML = `
+      <div style="border-bottom:2px solid #059669; padding-bottom:8px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:flex-start;">
+        <div>
+          <h2 style="margin:0; font-size:16px; color:#0f172a;">FAST ENGINEERING SOLUTIONS — BANK CREDITS (PAYMENTS IN) &amp; COMPLAINT APP SETTLEMENT</h2>
+          <div style="margin-top:3px; color:#475569; font-size:10.5px;">Statement: <strong>${escapeHtml(res.fileName || 'Bank Statement')}</strong> | Period: <strong>${escapeHtml(res.period || '—')}</strong> | Tolerance: <strong>±${res.dateToleranceDays || 0}d</strong></div>
+        </div>
+        <div style="text-align:right; font-size:9.5px; color:#64748b;">Generated: ${new Date().toLocaleString()}</div>
+      </div>
+      <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-bottom:12px;">
+        <div style="padding:7px; border:1px solid #cbd5e1; border-radius:6px;"><div style="font-size:9px; color:#475569; font-weight:700;">TOTAL CREDITS (PAYMENTS IN)</div><div style="font-size:13px; font-weight:800; color:#047857;">${fmtCcPkr(s.totalCreditAmount)}</div><div style="font-size:9px; color:#64748b;">${s.creditCount || 0} transactions</div></div>
+        <div style="padding:7px; border:1px solid #86efac; background:#f0fdf4; border-radius:6px;"><div style="font-size:9px; color:#166534; font-weight:700;">SETTLED IN COMPLAINT APP</div><div style="font-size:13px; font-weight:800; color:#15803d;">${fmtCcPkr(s.adjustedCreditAmount)}</div><div style="font-size:9px; color:#166534;">${s.adjustedCreditCount || 0} txns (${s.creditSettlementPercent || 0}%) • ${s.matchedComplaintPaymentsCount || 0} payments</div></div>
+        <div style="padding:7px; border:1px solid #fca5a5; background:#fef2f2; border-radius:6px;"><div style="font-size:9px; color:#991b1b; font-weight:700;">NOT SETTLED CREDITS</div><div style="font-size:13px; font-weight:800; color:#b91c1c;">${fmtCcPkr(s.unadjustedCreditAmount)}</div><div style="font-size:9px; color:#991b1b;">${s.unadjustedCreditCount || 0} transactions</div></div>
+        <div style="padding:7px; border:1px solid #7dd3fc; background:#f0f9ff; border-radius:6px;"><div style="font-size:9px; color:#0369a1; font-weight:700;">COMPLAINT PAYMENTS CHECKED</div><div style="font-size:13px; font-weight:800; color:#0369a1;">${s.complaintPaymentsChecked || 0} Checked</div><div style="font-size:9px; color:#0369a1;">${s.unmatchedComplaintPaymentsCount || 0} unmatched (${fmtCcPkr(s.unmatchedComplaintPaymentsAmount)})</div></div>
+      </div>
+      ${settledPays.length > 0 ? `
+        <h3 style="font-size:12px; margin:10px 0 5px; color:#15803d;">1. Complaint App Payments Breakdown — Kis Kis K Against Ye Payment Aye Hai (${settledPays.length} Payments • ${fmtCcPkr(s.matchedComplaintPaymentsAmount)})</h3>
+        <table style="width:100%; border-collapse:collapse; margin-bottom:12px; font-size:9.2px;">
+          <thead><tr style="background:#0f172a; color:#fff;"><th style="padding:4px; text-align:left;">Ticket #</th><th style="padding:4px; text-align:left;">Client / Bank</th><th style="padding:4px; text-align:left;">Branch / Site</th><th style="padding:4px; text-align:left;">Work / Subject</th><th style="padding:4px; text-align:left;">Logged By</th><th style="padding:4px; text-align:right;">Settled PKR</th><th style="padding:4px; text-align:left;">Bank Credit Date &amp; Narration</th></tr></thead>
+          <tbody>${settledPays.map((p) => `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:4px; font-weight:700;">${p.ticketSerialNo ? `TKT #${escapeHtml(p.ticketSerialNo)}` : `#${p.id}`}</td><td style="padding:4px; font-weight:700;">${escapeHtml(p.clientName)}</td><td style="padding:4px;">${escapeHtml(p.branchName || '—')}</td><td style="padding:4px;">${escapeHtml((p.workNature ? `[${p.workNature}] ` : '') + (p.ticketSubject || p.notes || '—')).slice(0, 55)}</td><td style="padding:4px;">${escapeHtml(p.loggedBy)}</td><td style="padding:4px; text-align:right; font-weight:700; color:#15803d;">${fmtCcPkr(p.matchedAmount)}</td><td style="padding:4px;">${escapeHtml(p.txDate)} (${fmtCcPkr(p.txAmount)}) — ${escapeHtml((p.txDescription || '').slice(0, 50))}</td></tr>`).join('')}</tbody>
+        </table>
+      ` : ''}
+      <h3 style="font-size:12px; margin:10px 0 5px; color:#0f172a;">2. All Statement Credits Register (${credits.length})</h3>
+      <table style="width:100%; border-collapse:collapse; font-size:9.2px;">
+        <thead><tr style="background:#0f172a; color:#fff;"><th style="padding:4px;">#</th><th style="padding:4px; text-align:left;">Date</th><th style="padding:4px; text-align:left;">Bank Narration</th><th style="padding:4px; text-align:right;">Credit PKR</th><th style="padding:4px;">Status</th><th style="padding:4px; text-align:left;">Payment Received Against / Reason</th></tr></thead>
+        <tbody>${credits.map((c) => {
+          const ok = c.status === 'ADJUSTED';
+          return `<tr style="border-bottom:1px solid #e2e8f0; background:${ok ? '#f0fdf4' : '#fef2f2'};"><td style="padding:4px; text-align:center;">${c.index}</td><td style="padding:4px; white-space:nowrap;">${escapeHtml(c.date)}</td><td style="padding:4px;">${escapeHtml((c.description || '').slice(0, 65))}</td><td style="padding:4px; text-align:right; font-weight:700;">${fmtCcPkr(c.amount)}</td><td style="padding:4px; text-align:center; font-weight:700; color:${ok ? '#15803d' : '#b91c1c'};">${ok ? 'SETTLED' : 'NOT SETTLED'}</td><td style="padding:4px;">${escapeHtml(c.settledAgainstSummary || c.reason || '')}</td></tr>`;
+        }).join('')}</tbody>
+      </table>
+    `;
+  }
+
+  await window.html2pdf().set({
+    margin: 7,
+    filename: isDebits
+      ? `Debits_Bill_Management_Settlement_${slug}.pdf`
+      : `Credits_Complaint_Payments_Settlement_${slug}.pdf`,
+    image: { type: 'jpeg', quality: 0.96 },
+    html2canvas: { scale: 2 },
+    jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' },
+  }).from(container).save();
+}
+window.downloadAdminCrossCheckPdf = downloadAdminCrossCheckPdf;
+
+async function convertXlsxFileToCsvText(file) {
+  if (!window.ExcelJS) {
+    throw new Error('Excel reader unavailable offline. Please upload CSV or PDF.');
+  }
+  const arrayBuf = await file.arrayBuffer();
+  const wb = new window.ExcelJS.Workbook();
+  await wb.xlsx.load(arrayBuf);
+  const ws = wb.worksheets[0];
+  if (!ws) throw new Error('Excel file has no worksheets.');
+  const esc = (v) => {
+    let val = v;
+    if (val && typeof val === 'object') {
+      if (val instanceof Date) val = val.toISOString().slice(0, 10);
+      else if (val.text !== undefined) val = val.text;
+      else if (val.result !== undefined) val = val.result;
+      else if (Array.isArray(val.richText)) val = val.richText.map((r) => r.text).join('');
+      else val = String(val);
+    }
+    return `"${String(val === null || val === undefined ? '' : val).replace(/"/g, '""')}"`;
+  };
+  const lines = [];
+  ws.eachRow({ includeEmpty: false }, (row) => {
+    const vals = [];
+    for (let c = 1; c <= row.cellCount; c++) {
+      vals.push(esc(row.getCell(c).value));
+    }
+    if (vals.some((x) => x !== '""')) lines.push(vals.join(','));
+  });
+  return lines.join('\n');
 }
 
 async function runAdminStatementCrossCheck(mode) {
@@ -8768,6 +9517,7 @@ async function runAdminStatementCrossCheck(mode) {
 
   try {
     let payload = { mode, dateToleranceDays: tol };
+    let initialTab = 'DEBITS';
 
     if (mode === 'SCREENSHOT') {
       const date = document.getElementById('admin-cc-shot-date')?.value || '';
@@ -8778,30 +9528,37 @@ async function runAdminStatementCrossCheck(mode) {
         showMsg('error', '⚠️ Payment Date aur Amount (PKR) enter karein.');
         return;
       }
+      initialTab = txType === 'CREDIT' ? 'CREDITS' : 'DEBITS';
       payload.entries = [{ date, txType, amount, description: description || 'Payment Screenshot' }];
     } else {
       const fileInp = document.getElementById('admin-cc-stmt-file');
       const file = fileInp?.files?.[0];
       if (!file) {
-        showMsg('error', '⚠️ Pehle Bank Statement (PDF ya CSV) select karein.');
+        showMsg('error', '⚠️ Pehle Bank Statement (PDF, Excel .xlsx, ya CSV) select karein.');
         return;
       }
       if (file.size > 4.2 * 1024 * 1024) {
-        showMsg('error', '⚠️ File 4.2 MB se bari hai. Choti statement ya CSV upload karein.');
+        showMsg('error', '⚠️ File 4.2 MB se bari hai. Choti statement ya CSV/Excel upload karein.');
         return;
       }
-      showMsg('ok', `⏳ Reading "${file.name}" & cross-checking Attendance Bills + Complaint App Payments...`);
-      const fileBase64 = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = () => reject(new Error('Failed to read file'));
-        reader.readAsDataURL(file);
-      });
       payload.fileName = file.name;
-      payload.fileBase64 = fileBase64;
+      const ext = String(file.name || '').split('.').pop().toLowerCase();
+      if (ext === 'xlsx') {
+        showMsg('ok', `⏳ Reading Excel statement "${file.name}" & cross-checking Bill Management + Complaint App Payments...`);
+        payload.csvText = await convertXlsxFileToCsvText(file);
+      } else {
+        showMsg('ok', `⏳ Reading "${file.name}" & cross-checking Bill Management + Complaint App Payments...`);
+        const fileBase64 = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(new Error('Failed to read file'));
+          reader.readAsDataURL(file);
+        });
+        payload.fileBase64 = fileBase64;
+      }
     }
 
-    showMsg('ok', '⏳ Cross-checking bills & Complaint App Payment Received...');
+    showMsg('ok', '⏳ Cross-checking Bank Debits (Bill Management) & Bank Credits (Complaint App Payments)...');
     const res = await fetchJson('/api/admin/statement-crosscheck', {
       method: 'POST',
       headers: {
@@ -8817,10 +9574,18 @@ async function runAdminStatementCrossCheck(mode) {
 
     currentAdminCrossCheckResult = res;
     currentAdminCrossCheckFilter = 'ALL';
+    currentAdminCrossCheckStatusFilter = 'ALL';
+    currentAdminCrossCheckSearch = '';
+    // Default to Credits tab if statement only had credits (or screenshot was Credit)
+    if (mode === 'SCREENSHOT') {
+      currentAdminCrossCheckTab = initialTab;
+    } else {
+      currentAdminCrossCheckTab = (res.summary?.debitCount || 0) > 0 ? 'DEBITS' : 'CREDITS';
+    }
     renderAdminCrossCheckResults(res);
     showMsg(
       'ok',
-      `✅ Cross-check complete (${res.period}): ${res.summary.adjustedBillsCount} bill(s) ADJUSTED (Green), ${res.summary.unadjustedBillsInPeriodCount} bill(s) NOT ADJUSTED (Red), ${res.summary.adjustedCreditCount}/${res.summary.creditCount} Complaint Payment Received ADJUSTED.`
+      `✅ Cross-check complete (${res.period}): Debits ${res.summary.adjustedDebitCount}/${res.summary.debitCount} settled (${fmtCcPkr(res.summary.adjustedDebitAmount)} / ${fmtCcPkr(res.summary.totalDebitAmount)}) | Credits ${res.summary.adjustedCreditCount}/${res.summary.creditCount} settled (${fmtCcPkr(res.summary.adjustedCreditAmount)} / ${fmtCcPkr(res.summary.totalCreditAmount)}).`
     );
     renderAdminBillsTable();
   } catch (err) {

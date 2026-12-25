@@ -1312,6 +1312,7 @@ module.exports = async (req, res) => {
           mode: body.mode || 'STATEMENT',
           fileName: body.fileName || '',
           fileBase64: body.fileBase64 || '',
+          csvText: body.csvText || '',
           entries: body.entries || [],
           dateToleranceDays: body.dateToleranceDays ?? 2,
           allBills,
